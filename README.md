@@ -1,37 +1,31 @@
-# GitLab CI/CD + GitOps 离线归档
+# GitLab CI/CD 与发布管理
 
-本仓库是把本地 GitLab 中的 7 个仓库做成一个**只读查看用归档快照**，便于在没有本地 GitLab 网络时查看代码。
+[手动配置 GitLab](manuals/gitlab.md) · [看发布方案](docs/release.md) · [取代码](COPY.md) · [去 GitOps](https://github.com/1056604657/gitops)
 
-- 生成时间：2026-11-23 18:28:38 +0800
-- 来源目录：`/Users/babyyy/工作/Hyundai/cicd-workbuddy`
-- 当前各仓库分支：`main`
-- 模板引用：demo-projects/java-api: v1.0.19, demo-projects/python-api: v1.0.19, demo-projects/go-api: v1.0.19, demo-projects/frontend-web: v1.0.19
-- 归档方式：仅复制每个仓库中 Git 跟踪的文件；**不包含 `.git` 目录，也不包含本地 GitLab root 凭据**。
+**当前进度**　方案 v0.2 评审中。手册可阅读，尚未实机验收。新版 CI 模板和 Demo 尚未发布。
 
-## 目录结构
+## 我想自己配
 
-```text
-platform/
-├── cicd-templates/       流水线模板仓库快照
-├── gitops-deployments/   Kustomize + Argo CD GitOps 仓库快照
-└── platform-plan/        CI/CD + GitOps 方案文档快照
+1. [从空白 GitLab 建立第一个项目](manuals/gitlab.md)　建组、授权、分支保护、单人审批和 Runner 注册。
+2. [核对 GitOps 接入条件](https://github.com/1056604657/gitops/blob/main/manuals/preflight.md)　检查集群、镜像仓库和环境隔离。
+3. [查看验收计划](docs/platform.md)　从一个服务开始，验证成功、拒绝和恢复流程。
 
-demo-projects/
-├── java-api/             Java/Maven 示例业务仓库快照
-├── python-api/           Python 示例业务仓库快照
-├── go-api/               Go 示例业务仓库快照
-└── frontend-web/         前端/Node 示例业务仓库快照
-```
+## 我想看方案
 
-## 使用方式
+- [发布流程](docs/release.md)　供应商自助发 STG，项目授权人一人批准 PRD，含 SQL 和回退。
+- [安全与制品](docs/security.md)　外部安全服务接入、报告有效期、不同环境镜像差异。
+- [平台架构](docs/platform.md)　Runner、项目隔离、多云规划和试点验收。
+- [GitOps 部署](https://github.com/1056604657/gitops/blob/main/docs/deployment.md)　Argo CD 管理范围与生效条件。
 
-1. 直接在 GitHub 网页查看目录和文件。
-2. 需要离线完整副本时，下载本仓库 ZIP。
-3. 需要核对当时源仓库版本时，查看根目录 `MANIFEST.md` 和 `SNAPSHOT.json`。
+## 我想拿文件
 
-## 注意
+[取 CI 模板、示例与工具](COPY.md) · [取 Kubernetes 部署文件](https://github.com/1056604657/gitops/blob/main/COPY.md)
 
-- 这是快照，不是可继续推送的 7 个 GitLab 仓库本身；这里没有各仓库 Git 历史。
-- 不要把本归档当作生产部署源。真实源仍是北京机房 GitLab 中的 7 个仓库。
-- 本地工作副本的 `.git/config` 可能含内嵌凭据，**已刻意排除**，不要手工补进本仓库。
-- 业务仓库 `.gitlab-ci.yml` 末尾保留了 demo 占位段，真实接入前应按注释删除。
+日常查阅使用 `main`。设计放在 `docs/`，手册放在 `manuals/`，可复制的实现统一放在 `code/`，首批代码交付时再创建。取用页记录各模块的版本、依赖与验证状态。
+
+<details>
+<summary>历史资料</summary>
+
+[旧版离线快照](archive/legacy/README.md) 仅供追溯。旧模板、旧 Demo 和旧 GitOps 配置均未纳入新版验收。
+
+</details>
