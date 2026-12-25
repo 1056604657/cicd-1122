@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [手动配置](../manuals/gitlab.md) · [取代码](../COPY.md)
 
-[返回发布规范](release.md)
+[设计总览](design.md) · [CI 各阶段](pipeline.md) · [发布规范](release.md)
 
 ## 1. 谁决定结果
 

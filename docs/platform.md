@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [手动配置](../manuals/gitlab.md) · [取代码](../COPY.md)
 
-[返回发布规范](release.md)
+[设计总览](design.md) · [验收与调整](evaluation.md) · [发布规范](release.md)
 
 本文只描述参考设计。真实云资源、网络、人员、域名、证书与凭据由获授权的内部团队配置。公开示例不得连接生产环境。
 
@@ -33,6 +33,7 @@
 | demo-projects/ | Java Spring Boot、Python FastAPI、Go Gin、Node.js NestJS、Vue 3 与 Nginx |
 | policies/ | 项目授权、必检项、制品模式、例外期限及规则验证 |
 | release-management/ | 受控发布任务、证据核验、并发锁及恢复流程 |
+| tools/ | 可选的只读核查、变更预览与初始化工具 |
 | tests/ | 单仓与多服务仓库、正常发布及拒绝场景 |
 
 | GitOps 目录 | 规划内容 |

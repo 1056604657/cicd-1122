@@ -1,8 +1,14 @@
 # GitLab CI/CD 与发布管理
 
-[手动配置 GitLab](manuals/gitlab.md) · [看发布方案](docs/release.md) · [取代码](COPY.md) · [去 GitOps](https://github.com/1056604657/gitops)
+[设计总览](docs/design.md) · [手动配置 GitLab](manuals/gitlab.md) · [看发布方案](docs/release.md) · [取代码](COPY.md) · [去 GitOps](https://github.com/1056604657/gitops)
 
-**当前进度**　方案 v0.2 评审中。手册可阅读，尚未实机验收。新版 CI 模板和 Demo 尚未发布。
+**预研设计 v0.3**　当前用于方案比选，部署拓扑、许可与策略参数待测。新版 CI 模板和 Demo 尚未发布。
+
+## 先用手机看这三页
+
+1. [哪些已明确，哪些可调整](docs/design.md)　十项选型与切换条件。
+2. [一次生产发版如何控制](docs/control.md)　授权、批准失效、重试与并发。
+3. [怎样验证更安全](docs/evaluation.md)　对照试验、灾备和决策记录。
 
 ## 我想自己配
 
@@ -12,6 +18,7 @@
 
 ## 我想看方案
 
+- [CI 流水线](docs/pipeline.md)　五类服务、两种源码入口、统一检查和制品留档。
 - [发布流程](docs/release.md)　供应商自助发 STG，项目授权人一人批准 PRD，含 SQL 和回退。
 - [安全与制品](docs/security.md)　外部安全服务接入、报告有效期、不同环境镜像差异。
 - [平台架构](docs/platform.md)　Runner、项目隔离、多云规划和试点验收。
