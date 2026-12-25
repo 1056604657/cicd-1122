@@ -34,16 +34,16 @@
 | policies/ | 项目授权、必检项、制品模式、例外期限及规则验证 |
 | release-management/ | 受控发布任务、证据核验、并发锁及恢复流程 |
 | tools/ | 可选的只读核查、变更预览与初始化工具 |
-| tests/ | 单仓与多服务仓库、正常发布及拒绝场景 |
+| tests/ | 单仓与多服务仓库、计划发布、临时发布及拒绝场景 |
 
 | GitOps 目录 | 规划内容 |
 |---|---|
 | bootstrap/云/环境/ | 管理实例、AppProject、ApplicationSet 入口 |
 | clusters/云/集群标识/ | 项目映射、凭据引用、同步范围 |
 | platform/集群标识/ | 命名空间、配额、网络策略及平台资源 |
-| apps/项目/服务/base/ | 基础 Deployment、Service、探针和默认资源要求 |
-| snapshots/项目/环境/服务/版本/ | 包含基础资源、Kustomize 环境差异、镜像摘要和配置版本的自包含快照 |
-| targets/集群标识/项目/服务/ | 当前生效的快照路径和完整 Git 提交 SHA |
+| projects/项目/服务/base/ | 基础 Deployment、Service、探针和默认资源要求 |
+| projects/项目/服务/环境/集群/snapshots/版本/ | 包含基础资源、Kustomize 环境差异、镜像摘要和配置版本的自包含快照 |
+| projects/项目/服务/环境/集群/target.yaml | 当前生效的快照路径和完整 Git 提交 SHA |
 | policies/、tests/ | 渲染校验、授权范围及跨环境变更测试 |
 | releases/ | 脱敏索引样例，实际记录单独受控保管 |
 
