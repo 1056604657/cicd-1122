@@ -2,7 +2,14 @@
 
 [设计总览](docs/design.md) · [手动配置 GitLab](manuals/gitlab.md) · [看发布方案](docs/release.md) · [取代码](COPY.md) · [去 GitOps](https://github.com/1056604657/gitops)
 
-**预研设计 v0.3**　当前用于方案比选，部署拓扑、许可与策略参数待测。新版 CI 模板和 Demo 尚未发布。
+**预研设计 v0.4**　当前用于方案比选，部署拓扑、许可与策略参数待测。新版 CI 模板和 Demo 尚未发布。
+
+## 发版时从这里开始
+
+- [正常发布、Hotfix、Special Release 和恢复](docs/changes.md)
+- [哪些安全扫描可以临时缓办，谁能签发](docs/waiver.md)
+- [PM 核对单与拒绝场景](manuals/change-review.md)
+- [本轮复核发现、标准依据和未验证项](docs/review.md)
 
 ## 先用手机看这三页
 
