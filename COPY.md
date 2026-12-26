@@ -2,30 +2,31 @@
 
 [首页](README.md) · [手动配置](manuals/gitlab.md) · [取 GitOps 部署文件](https://github.com/1056604657/gitops/blob/main/COPY.md)
 
-**v0.9-lab**　[手动操作与验证边界](manuals/lab.md) · [固定版本目录](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code) · [下载完整版本 ZIP](https://github.com/1056604657/cicd-1122/archive/3fa1d767af674598a644fd2454c289faa9f07c2e.zip)
+**v0.10-lab**　[百度云内网构建与 Dockerfile 标准](manuals/intranet.md) · [手动操作与验证边界](manuals/lab.md) · [固定版本目录](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code) · [下载完整版本 ZIP](https://github.com/1056604657/cicd-1122/archive/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2.zip)
 
-[v0.9 手动联调与权限](manuals/bridge.md)
+[v0.10 手动联调与权限](manuals/bridge.md)
 
-只取 ZIP 的 `code/` 下所需内容。文档请读 main，代码请按下表配套下载。演练不接生产。
+先按内网手册替换地址、复核摘要和模板。只取 ZIP 的 `code/` 下所需内容。文档请读 main，代码请按下表配套下载。演练不接生产。
 
 | 仓库 | 配套代码提交 |
 |---|---|
-| CI/CD | [3fa1d767af](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code) |
-| GitOps | [652ab453f9](https://github.com/1056604657/gitops/tree/652ab453f9af8eddf6aafbd58851619cb5edd77b/code) |
+| CI/CD | [99edd6c6d8](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code) |
+| GitOps | [0b14d58c87](https://github.com/1056604657/gitops/tree/0b14d58c8768bd204ae0e7429bf31f1ef932332b/code) |
 
 ## 按需要选择
 
 | 要复制的内容 | 本版目录 |
 |---|---|
-| 公共 CI 模板 | [code/ci-templates/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/ci-templates) |
-| Java 服务 | [code/demo-projects/java-api/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/demo-projects/java-api) |
-| Python 服务 | [code/demo-projects/python-api/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/demo-projects/python-api) |
-| Go 服务 | [code/demo-projects/go-api/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/demo-projects/go-api) |
-| Node.js 服务 | [code/demo-projects/node-api/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/demo-projects/node-api) |
-| Vue 前端 | [code/demo-projects/frontend-web/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/demo-projects/frontend-web) |
-| 发布控制与准入策略 | [code/release-management/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/release-management)、[code/policies/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/policies) |
+| 内网配置与镜像清单 | [code/intranet/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/intranet) |
+| 公共 CI 模板 | [code/ci-templates/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/ci-templates) |
+| Java 服务 | [code/demo-projects/java-api/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/demo-projects/java-api) |
+| Python 服务 | [code/demo-projects/python-api/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/demo-projects/python-api) |
+| Go 服务 | [code/demo-projects/go-api/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/demo-projects/go-api) |
+| Node.js 服务 | [code/demo-projects/node-api/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/demo-projects/node-api) |
+| Vue 前端 | [code/demo-projects/frontend-web/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/demo-projects/frontend-web) |
+| 发布控制与准入策略 | [code/release-management/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/release-management)、[code/policies/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/policies) |
 | GitLab 交接、签名、审批和执行配置 | [bridge/](code/release-management/bridge/) |
-| 联合回归入口 | [code/tools/](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code/tools) |
+| 联合回归入口 | [code/tools/](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code/tools) |
 
 ## 如何取用
 

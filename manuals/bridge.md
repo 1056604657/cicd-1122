@@ -1,4 +1,6 @@
-# v0.9 隔离试点 · 从 GitLab 候选到单人审批
+# v0.10 隔离试点 · 从 GitLab 候选到单人审批
+
+先按[百度云内网构建与 Dockerfile 标准](intranet.md)准备镜像和服务。下文用于部署的 code/ 路径对应已审核的内网副本，使用生成工具时从 deploy/ 取对应文件。本地回归仍用原始版本。
 
 [首页](../README.md) · [取文件](../COPY.md) · [准备 GitLab](gitlab.md) · [集群侧配置](https://github.com/1056604657/gitops/blob/main/manuals/bridge.md) · [代码](../code/release-management/bridge/)
 
@@ -34,7 +36,7 @@ python3 cicd-1122/code/tests/bridge_flow.py gitops/code -v
 | 内部位置 | 复制内容和设置 |
 |---|---|
 | applications/project-a/go-api | 复制 code/demo-projects/go-api 内全部文件。在设置里强制外部 CI 入口，供应商 Developer，禁直推和强推 main。创建 release 标签，确认供应商可为本项目 Issue 添加该标签 |
-| platform/ci-templates | 复制 code/ci-templates 内容，保护 lab-v0.9。令实际 ci_config_path 与配置完全一致，禁止业务用户覆盖项目设置 |
+| platform/ci-templates | 复制 code/ci-templates 内容，保护 lab-v0.10。令实际 ci_config_path 与配置完全一致，禁止业务用户覆盖项目设置 |
 | releases/project-a/requests | 将 [requests.yml](../code/release-management/bridge/requests.yml) 作为根 .gitlab-ci.yml。禁止业务人员写入，保护 main 和 release/*，仅指定机器人能创建申请分支和合并 main，禁强推。关闭 squash 和自动删除源分支，使用普通合并提交 |
 | platform/release-control | 复制 code/release-management 的内容，保留 bridge 目录及同级 gate.py 和 handoff.py。另将 [control.yml](../code/release-management/bridge/control.yml) 复制为根 .gitlab-ci.yml。只有部门授权管理员能维护，保护 main，禁止流水线变量覆盖。不要向供应商共享 |
 | platform/gitops | 按[集群侧手册](https://github.com/1056604657/gitops/blob/main/manuals/bridge.md)复制部署输入。共享一个内部私有仓库。控制任务用单独写入身份 |
@@ -64,7 +66,7 @@ SOURCE_READ 为业务项目只读 API 凭据，需要被允许读取受限制的
 3. 在 GitLab CI Lint 展开并检查三个项目配置。按[部署端步骤](https://github.com/1056604657/gitops/blob/main/manuals/bridge.md)确认只连隔离目标后，再在演练主机将 enabled 改为 true。启用后有真实的写入动作。
 4. 先用部门账号在控制项目 Run pipeline，选择受保护 main 与 action 输入。stage 检查最新成功的 main 候选并发 STG。tick 读取业务 Issue、生成 MR 和复核已批准申请，每次运行推进一个阶段。notify 处理待发通知。只有这三个 inputs，不接受任意分支、镜像或命令。
 5. 完成首单演练后由部门设置调度。tick 可每分钟一次，按实例最小间隔调整。stage 可定时轮询，先评估重复扫描及签名开销。只处理 main 最新一条流水线，最新失败或尚未完成时不会倒发旧版。已验证的流水线不会再部署 STG。当前未做自动去重下载、重复签名抑制或全量历史队列。
-6. Teams 使用内部 Workflows Webhook，按需设置 TEAMS_WORKFLOW 并启用 notifications，单设 notify 调度。只发送服务、单号与阶段。失败保留队列，不重跑发布。通知可能重复，另为失败的 GitLab 作业设告警。未向任何真实频道发送信息。
+6. Teams 默认关闭。如有已批准的内网消息转发服务，将 TEAMS_WORKFLOW 指向该内部 HTTPS 入口后启用 notifications，单设 notify 调度。只发送服务、单号与阶段。失败保留队列，不重跑发布。通知可能重复，另为失败的 GitLab 作业设告警。未向任何真实频道发送信息。
 
 ## 5. 停发与断点核对
 

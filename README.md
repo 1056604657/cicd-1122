@@ -1,10 +1,10 @@
 # GitLab CI/CD 与发布管理
 
-**v0.9-lab 隔离试点**　[联调接入](manuals/bridge.md) · [本地演练](manuals/lab.md) · [浏览本版代码](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code) · [下载与复制](COPY.md)
+**v0.10-lab 隔离试点**　[百度云内网构建与 Dockerfile 标准](manuals/intranet.md) · [联调接入](manuals/bridge.md) · [本地演练](manuals/lab.md) · [浏览本版代码](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code) · [下载与复制](COPY.md)
 
-[控制程序与配置](code/release-management/bridge/) · [申请单示例](code/release-management/bridge/request.example.json) · [Go 扫描与测试结果](manuals/results.md)
+[控制程序与配置](code/release-management/bridge/) · [申请单示例](code/release-management/bridge/request.example.json) · [验证记录与待测项](manuals/results.md)
 
-五个服务已通过本地构建和容器冒烟验证。可在临时 Git 仓库演练计划发布、临时发布和失败恢复。 设计基线为 v0.7。[试点适配器](manuals/bridge.md)默认关闭，真实 GitLab 和集群尚未联调。请勿接入生产。
+五个服务已用缓存镜像和已有制品完成本地容器验证。示例地址不可直接部署，先按内网手册准备 CCR 和依赖仓库。可在临时 Git 仓库演练计划发布、临时发布和失败恢复。 设计基线为 v0.7。[试点适配器](manuals/bridge.md)默认关闭，真实 GitLab 和集群尚未联调。请勿接入生产。
 
 [实测结果与未接入项](manuals/results.md) · [一页看懂发版](docs/release.md) · [设计总览](docs/design.md) · [本轮复核](docs/review.md) · [取代码](COPY.md)
 
