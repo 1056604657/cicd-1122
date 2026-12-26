@@ -1,4 +1,4 @@
-# v0.8-lab · 从本地演练到首个 GitLab 候选
+# v0.9-lab · 从本地演练到首个 GitLab 候选
 
 [首页](../README.md) · [取固定版本](../COPY.md) · [手动配置 GitLab](gitlab.md) · [部署端手册](https://github.com/1056604657/gitops/blob/main/manuals/lab.md)
 
@@ -11,8 +11,8 @@
 ```bash
 git clone https://github.com/1056604657/cicd-1122.git
 git clone https://github.com/1056604657/gitops.git
-git -C cicd-1122 switch --detach e042dfcd263241bdd5834102c9f9a97fac45f74f
-git -C gitops switch --detach 28e110f8eba12ee4efb4e70e4d0eecc4f0696287
+git -C cicd-1122 switch --detach 3fa1d767af674598a644fd2454c289faa9f07c2e
+git -C gitops switch --detach 652ab453f9af8eddf6aafbd58851619cb5edd77b
 python3 -m venv .lab
 . .lab/bin/activate
 python -m pip install PyYAML==6.0.3
@@ -20,7 +20,7 @@ kustomize version
 sh cicd-1122/code/tools/check.sh gitops/code
 ```
 
-预期看到 18 项 CI 及发布规则测试、10 组渲染摘要、STG 写入范围和重复执行检查、1 项运行摘要测试。末尾两段 Git 历史分别展示计划发布成功和临时发布恢复。任何报错先停止，检查命令返回码。
+预期看到 23 项 CI 及发布规则测试、10 组渲染摘要、STG 写入范围和重复执行检查、1 项运行摘要测试和 12 项跨仓库测试。两段 Git 历史分别展示计划发布成功和临时发布恢复。任何报错先停止，检查命令返回码。
 
 | 想单独演练 | 从上面的工作目录执行 |
 |---|---|
@@ -41,7 +41,7 @@ sh cicd-1122/code/tools/check.sh gitops/code
 |---|---|---|
 | java-api | JDK 21、Maven 3.9 | Spring Boot、MockMvc、JUnit、JaCoCo、可执行 JAR |
 | python-api | Python 3.12、pip，激活单独的虚拟环境 | FastAPI、Ruff、pytest、coverage、wheel 与带哈希的离线依赖 |
-| go-api | Go 1.24.4、C 工具链、awk | Gin、gofmt、vet、单测、覆盖率、静态二进制 |
+| go-api | Go 1.27.5、C 工具链、awk | Gin、gofmt、vet、单测、覆盖率、静态二进制 |
 | node-api | Node.js 22.12+、npm | NestJS、ESLint、Jest、TypeScript、生产依赖 |
 | frontend-web | Node.js 22.12+、npm | Vue 3、Vitest、Vite、Nginx、外部运行配置 |
 
@@ -58,8 +58,8 @@ sh ../../tests/container.sh
 
 ## 3. 手动接入 GitLab
 
-1. 按[建组和授权](gitlab.md)先创建私有演练项目。把 `code/ci-templates/` 的**内容**复制到 `delivery-lab/platform/ci-templates` 根目录。创建并保护标签 `lab-v0.8`，限制创建、删除和重绑。稳定后建议在内部使用审核过的完整提交 SHA。
-2. 将一个 Demo 目录的内容连同隐藏文件导入一个业务项目。默认分支设为受保护的 STG 集成分支。示例 include 方便本地试跑。正式试点需在 **Settings → CI/CD → General pipelines → CI/CD configuration file** 由管理员设置外部入口，例如 `java-api.yml@delivery-lab/platform/ci-templates:lab-v0.8`，其余语言替换文件名。验证实际版本支持此语法、引用版本和同项目 local include。核对触发身份对模板的读取权限。供应商只能修改业务仓库。
+1. 按[建组和授权](gitlab.md)先创建私有演练项目。把 `code/ci-templates/` 的**内容**复制到 `delivery-lab/platform/ci-templates` 根目录。创建并保护标签 `lab-v0.9`，限制创建、删除和重绑。稳定后建议在内部使用审核过的完整提交 SHA。
+2. 将一个 Demo 目录的内容连同隐藏文件导入一个业务项目。默认分支设为受保护的 STG 集成分支。示例 include 方便本地试跑。正式试点需在 **Settings → CI/CD → General pipelines → CI/CD configuration file** 由管理员设置外部入口，例如 `java-api.yml@delivery-lab/platform/ci-templates:lab-v0.9`，其余语言替换文件名。验证实际版本支持此语法、引用版本和同项目 local include。核对触发身份对模板的读取权限。供应商只能修改业务仓库。
 3. 配置 `lab-build` 隔离临时 Runner，支持 Linux amd64、非特权 rootless BuildKit、较大的作业制品及离线依赖代理。构建脚本会执行供应商代码。禁止挂载宿主接口、使用生产凭据或接入管理网。镜像按摘要锁定，切换到内部镜像源后先核对同步摘要。配置 Trivy 数据库和 Java 索引来源，确保版本和更新时效可验证。
 4. 单设 `lab-analysis` 隔离分析 Runner。仅给该作业提供允许访问的内部 SONAR_HOST_URL 和单项目分析权限的短期 SONAR_TOKEN。不得把令牌作为所有作业可见的普通变量。使用管理员强制的任务配置或受控凭据服务，限制网络、禁用任意流水线变量覆盖。若还无法限制令牌使用，保持该作业关闭凭据并阻断晋级。项目键为 `lab-<GitLab数字项目ID>`，预先绑定质量门，核对 SonarQube 对 MR 分析的许可与配置。
 5. 在 **Build → Pipeline editor → Validate** 查看合并后的 YAML 和 MR、默认分支两种流水线。模板使用 `artifacts:access: maintainer`，建议 GitLab 18.4 及以上，较早版本需另做受限留存。设置制品容量覆盖镜像归档。缩小作业令牌授权范围，制品下载角色本身不能限制所有作业令牌。
@@ -68,6 +68,8 @@ sh ../../tests/container.sh
 本版按每服务一个项目演练。仓库可改的 verify.sh、Dockerfile、扫描配置和测试无法单独证明合规。对照业务仓库外的受控验证器、复核真实作业和服务端报告、来源签名、隔离测试、审计留存等完成前，禁止授予发布资格。
 
 ## 4. 核对候选包并转入隔离 STG
+
+本节仅解释旧版手工交接。v0.9 控制器使用独立取证与签名流程，按[联调手册](bridge.md)运行，不要把手工结果提交给执行器。
 
 由部门从 GitLab 作业下载 candidate 到独立隔离目录。先核对可信 GitLab 项目、流水线、最终合入提交、Runner、作业状态、模板版本与制品来源。限制解压大小并拒绝越界路径、设备和链接。使用原始 ID 与提交，勿从包内自行认定身份。
 
@@ -91,4 +93,4 @@ skopeo inspect --format '{{.Digest}}' "docker://$LAB_REPOSITORY@$DIGEST"
 
 本地已跑五种应用测试及容器探测、联合回归、Kustomize 渲染、结构校验。Node 本地使用 24，CI 选 22。npm 安装出现过弃用警告，依赖升级和安全扫描仍需处理。CI YAML 通过 GitLab 编辑器 schema 静态校验，未用真实实例跑 CI Lint 和流水线。
 
-未实测 GitLab、SonarQube、Trivy 质量结果、镜像仓库、签名、真实 Argo CD、Kubernetes、Teams 或数据库。单次跳过仅有判定测试，未部署管理员按钮。PRD 不具备真实授权入口。完成真实身份和 MR 修订取证、审批撤销、持久化锁与防重放、时段及冻结、准入、监控、审计和恢复验收之前，保持生产通道关闭。
+本地完成 Go 样例的 Trivy 检查和临时仓库签名，详见[实测记录](results.md)。[在线接口试点](bridge.md)不接受演练结果。真实 GitLab、SonarQube、CCR、Argo CD、Kubernetes、Teams 和数据库尚未联调。管理员单次跳过仅有离线判定测试，未部署真实按钮。

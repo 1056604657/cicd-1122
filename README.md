@@ -1,8 +1,10 @@
 # GitLab CI/CD 与发布管理
 
-**v0.8-lab 首批可运行示例**　[手动操作](manuals/lab.md) · [浏览本版代码](https://github.com/1056604657/cicd-1122/tree/e042dfcd263241bdd5834102c9f9a97fac45f74f/code) · [下载与复制](COPY.md)
+**v0.9-lab 隔离试点**　[联调接入](manuals/bridge.md) · [本地演练](manuals/lab.md) · [浏览本版代码](https://github.com/1056604657/cicd-1122/tree/3fa1d767af674598a644fd2454c289faa9f07c2e/code) · [下载与复制](COPY.md)
 
-五个服务已通过本地构建和容器冒烟验证。可在临时 Git 仓库演练计划发布、临时发布和失败恢复。 设计基线为 v0.7。真实 GitLab、扫描服务和集群接入待测，生产通道保持关闭。
+[控制程序与配置](code/release-management/bridge/) · [申请单示例](code/release-management/bridge/request.example.json) · [Go 扫描与测试结果](manuals/results.md)
+
+五个服务已通过本地构建和容器冒烟验证。可在临时 Git 仓库演练计划发布、临时发布和失败恢复。 设计基线为 v0.7。[试点适配器](manuals/bridge.md)默认关闭，真实 GitLab 和集群尚未联调。请勿接入生产。
 
 [实测结果与未接入项](manuals/results.md) · [一页看懂发版](docs/release.md) · [设计总览](docs/design.md) · [本轮复核](docs/review.md) · [取代码](COPY.md)
 
