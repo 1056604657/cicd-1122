@@ -1,12 +1,12 @@
-# v0.10-lab · 从本地演练到首个 GitLab 候选
+# v0.11-lab · 从本地演练到首个 GitLab 候选
 
 [首页](../README.md) · [取固定版本](../COPY.md) · [手动配置 GitLab](gitlab.md) · [部署端手册](https://github.com/1056604657/gitops/blob/main/manuals/lab.md)
 
-**先跑第 1 节。** 只需要两个仓库的文件、Python、Git 和 Kustomize。不会创建云资源、发送消息、执行 SQL 或推送 Git。以下均使用虚构项目，在有权使用的隔离环境操作。
+**先跑第 1 节。** 只需要两个仓库的文件、Python、Git、OpenSSL 和 Kustomize。不会创建云资源、发送消息、执行 SQL 或推送外部 Git 仓库。以下均使用虚构项目，在有权使用的隔离环境操作。
 
 ## 1. 不装 GitLab 也能演练
 
-使用 Linux、Git 2.30+、Python 3.12、PyYAML 6.0.3、Kustomize 5.7.1。安装源使用内部核准的镜像或离线包。检查工具来源和校验值。请从获准的中转端带入配套的两个固定版本 ZIP。解压后分别命名为 cicd-1122 和 gitops，在它们的父目录执行下列命令。提前将校验过的 PyYAML wheel 放在 /opt/wheels。
+使用 Linux、Git 2.30+、Python 3.12、PyYAML 6.0.3、Kustomize 5.7.1、OpenSSL 3。回归会在 127.0.0.1 临时监听随机端口以测试 HTTPS，不连接外部服务。安装源使用内部核准的镜像或离线包。检查工具来源和校验值。请从获准的中转端带入配套的两个固定版本 ZIP。解压后分别命名为 cicd-1122 和 gitops，在它们的父目录执行下列命令。提前将校验过的 PyYAML wheel 放在 /opt/wheels。
 
 ```bash
 python3 -m venv .lab
@@ -16,7 +16,7 @@ kustomize version
 sh cicd-1122/code/tools/check.sh gitops/code
 ```
 
-预期看到 27 项 CI 及发布规则测试、10 组渲染摘要、STG 写入范围和重复执行检查、1 项运行摘要测试和 12 项跨仓库测试。两段 Git 历史分别展示计划发布成功和临时发布恢复。任何报错先停止，检查命令返回码。
+预期看到 29 项 CI 及发布规则测试、10 组渲染摘要、STG 写入范围和重复执行检查、1 项运行摘要、2 项准入注册与授权测试和 15 项跨仓库测试。两段 Git 历史分别展示计划发布成功和临时发布恢复。任何报错先停止，检查命令返回码。
 
 | 想单独演练 | 从上面的工作目录执行 |
 |---|---|
@@ -43,7 +43,7 @@ sh cicd-1122/code/tools/check.sh gitops/code
 
 ```bash
 cd private-lab/deploy/demo-projects/java-api
-export CI_COMMIT_SHA=99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2
+export CI_COMMIT_SHA=c91caf425ab5ccf4edf6588f35de43c7fd605039
 sh verify.sh
 sh ../../../../cicd-1122/code/tests/container.sh
 ```
@@ -54,8 +54,8 @@ sh ../../../../cicd-1122/code/tests/container.sh
 
 ## 3. 手动接入 GitLab
 
-1. 按[建组和授权](gitlab.md)先创建私有演练项目。把审核过的 `private-lab/deploy/ci-templates/` 的**内容**复制到 `delivery-lab/platform/ci-templates` 根目录。创建并保护标签 `lab-v0.10`，限制创建、删除和重绑。稳定后建议在内部使用审核过的完整提交 SHA。
-2. 将 private-lab/deploy/demo-projects/ 下一个 Demo 目录的内容连同隐藏文件导入一个业务项目。默认分支设为受保护的 STG 集成分支。示例 include 方便本地试跑。正式试点需在 **Settings → CI/CD → General pipelines → CI/CD configuration file** 由管理员设置外部入口，例如 `java-api.yml@delivery-lab/platform/ci-templates:lab-v0.10`，其余语言替换文件名。验证实际版本支持此语法、引用版本和同项目 local include。核对触发身份对模板的读取权限。供应商只能修改业务仓库。
+1. 按[建组和授权](gitlab.md)先创建私有演练项目。把审核过的 `private-lab/deploy/ci-templates/` 的**内容**复制到 `delivery-lab/platform/ci-templates` 根目录。创建并保护标签 `lab-v0.11`，限制创建、删除和重绑。稳定后建议在内部使用审核过的完整提交 SHA。
+2. 将 private-lab/deploy/demo-projects/ 下一个 Demo 目录的内容连同隐藏文件导入一个业务项目。默认分支设为受保护的 STG 集成分支。示例 include 方便本地试跑。正式试点需在 **Settings → CI/CD → General pipelines → CI/CD configuration file** 由管理员设置外部入口，例如 `java-api.yml@delivery-lab/platform/ci-templates:lab-v0.11`，其余语言替换文件名。验证实际版本支持此语法、引用版本和同项目 local include。核对触发身份对模板的读取权限。供应商只能修改业务仓库。
 3. 配置 `lab-build` 隔离临时 Runner，支持 Linux amd64、非特权 rootless BuildKit、较大的作业制品及离线依赖代理。构建脚本会执行供应商代码。禁止挂载宿主接口、使用生产凭据或接入管理网。镜像按摘要锁定，切换到内部镜像源后先核对同步摘要。配置 Trivy 数据库和 Java 索引来源，确保版本和更新时效可验证。
 4. 单设 `lab-analysis` 隔离分析 Runner。仅给该作业提供允许访问的内部 SONAR_HOST_URL 和单项目分析权限的短期 SONAR_TOKEN。不得把令牌作为所有作业可见的普通变量。使用管理员强制的任务配置或受控凭据服务，限制网络、禁用任意流水线变量覆盖。若还无法限制令牌使用，保持该作业关闭凭据并阻断晋级。项目键为 `lab-<GitLab数字项目ID>`，预先绑定质量门，核对 SonarQube 对 MR 分析的许可与配置。
 5. 在 **Build → Pipeline editor → Validate** 查看合并后的 YAML 和 MR、默认分支两种流水线。模板使用 `artifacts:access: maintainer`，建议 GitLab 18.4 及以上，较早版本需另做受限留存。设置制品容量覆盖镜像归档。缩小作业令牌授权范围，制品下载角色本身不能限制所有作业令牌。
@@ -65,7 +65,7 @@ sh ../../../../cicd-1122/code/tests/container.sh
 
 ## 4. 核对候选包并转入隔离 STG
 
-本节仅解释旧版手工交接。v0.10 控制器使用独立取证与签名流程，按[联调手册](bridge.md)运行，不要把手工结果提交给执行器。
+本节仅解释旧版手工交接。v0.11 控制器使用独立取证与签名流程，按[联调手册](bridge.md)运行，不要把手工结果提交给执行器。
 
 由部门从 GitLab 作业下载 candidate 到独立隔离目录。先核对可信 GitLab 项目、流水线、最终合入提交、Runner、作业状态、模板版本与制品来源。限制解压大小并拒绝越界路径、设备和链接。使用原始 ID 与提交，勿从包内自行认定身份。
 

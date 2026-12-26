@@ -1,6 +1,6 @@
 # GitLab CI/CD 与发布管理
 
-**v0.10-lab 隔离试点**　[百度云内网构建与 Dockerfile 标准](manuals/intranet.md) · [联调接入](manuals/bridge.md) · [本地演练](manuals/lab.md) · [浏览本版代码](https://github.com/1056604657/cicd-1122/tree/99edd6c6d8b4f03bf4cb8b2615fd5975fb4062a2/code) · [下载与复制](COPY.md)
+**v0.11-lab 隔离试点**　[生产准入试点](manuals/admission.md) · [百度云内网构建与 Dockerfile 标准](manuals/intranet.md) · [联调接入](manuals/bridge.md) · [本地演练](manuals/lab.md) · [浏览本版代码](https://github.com/1056604657/cicd-1122/tree/c91caf425ab5ccf4edf6588f35de43c7fd605039/code) · [下载与复制](COPY.md)
 
 [控制程序与配置](code/release-management/bridge/) · [申请单示例](code/release-management/bridge/request.example.json) · [验证记录与待测项](manuals/results.md)
 

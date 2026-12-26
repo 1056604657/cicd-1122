@@ -1,4 +1,13 @@
-# v0.10-lab · 验证记录
+# v0.11-lab · 准入试点验证
+
+[控制端手册](admission.md) · [联合回归](lab.md) · [集群侧验收](https://github.com/1056604657/gitops/blob/main/manuals/admission.md)
+
+- 联合回归 47 项通过。包括 29 项 CI 与发布规则、1 项运行摘要、2 项准入注册与 RBAC、15 项跨仓库流程测试。另完成 10 组 Kustomize 渲染和 14 个 GitLab YAML 的本地 schema 校验。
+- 五个 Demo 的 15 个模拟 PRD 原始渲染对象通过内容比对。Go 的跨仓库用例包含换包、配置变化、越权、签名失效、过期、终止作业、审批撤回和停发。GitLab、Argo、集群及该流程中的签名查询用测试替身。
+- 回环 HTTPS 实测了临时证书、请求 UID、通过及拒绝响应。独立在本机临时 TLS Registry 上，用 Notation 1.3.2 和历史 Go 试验制品复验签名。正确策略通过，更换期望签名身份后被拒。
+- 尚未实测 Kubernetes 注册与 CEL 表达式、系统控制器身份、真实 API 默认值、API Server 到网关可达性、异常时的副本重建、GitLab Premium、CCR 或 CCE。没有向生产发送任何请求。准入服务仍依赖同一控制主机的状态和文件锁，只适合隔离试点。
+
+## v0.10-lab 历史记录
 
 [内网配置与验收](intranet.md) · [演练命令](lab.md) · [固定版本](../COPY.md)
 

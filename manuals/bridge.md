@@ -1,4 +1,6 @@
-# v0.10 隔离试点 · 从 GitLab 候选到单人审批
+# v0.11 隔离试点 · 从 GitLab 候选到单人审批
+
+**启用前先看[准入安装与拒绝测试](admission.md)。** 只使用隔离的模拟目标。服务尚未就绪时保持生产调度关闭。
 
 先按[百度云内网构建与 Dockerfile 标准](intranet.md)准备镜像和服务。下文用于部署的 code/ 路径对应已审核的内网副本，使用生成工具时从 deploy/ 取对应文件。本地回归仍用原始版本。
 
@@ -27,7 +29,7 @@ sh cicd-1122/code/tools/check.sh gitops/code
 python3 cicd-1122/code/tests/bridge_flow.py gitops/code -v
 ```
 
-第二行只重复最后 12 项。测试会创建临时裸仓库，克隆、渲染、提交、并发推送和读回均为真实本地操作。GitLab、SonarQube、签名状态和集群响应使用测试替身。测试不会写入 GitHub 或真实集群。
+第二行只重复最后 15 项。测试会创建临时裸仓库，克隆、渲染、提交、并发推送和读回均为真实本地操作。GitLab、SonarQube、签名状态和集群响应使用测试替身。测试不会写入 GitHub 或真实集群。
 
 ## 2. 管理员手动建项目
 
@@ -36,7 +38,7 @@ python3 cicd-1122/code/tests/bridge_flow.py gitops/code -v
 | 内部位置 | 复制内容和设置 |
 |---|---|
 | applications/project-a/go-api | 复制 code/demo-projects/go-api 内全部文件。在设置里强制外部 CI 入口，供应商 Developer，禁直推和强推 main。创建 release 标签，确认供应商可为本项目 Issue 添加该标签 |
-| platform/ci-templates | 复制 code/ci-templates 内容，保护 lab-v0.10。令实际 ci_config_path 与配置完全一致，禁止业务用户覆盖项目设置 |
+| platform/ci-templates | 复制 code/ci-templates 内容，保护 lab-v0.11。令实际 ci_config_path 与配置完全一致，禁止业务用户覆盖项目设置 |
 | releases/project-a/requests | 将 [requests.yml](../code/release-management/bridge/requests.yml) 作为根 .gitlab-ci.yml。禁止业务人员写入，保护 main 和 release/*，仅指定机器人能创建申请分支和合并 main，禁强推。关闭 squash 和自动删除源分支，使用普通合并提交 |
 | platform/release-control | 复制 code/release-management 的内容，保留 bridge 目录及同级 gate.py 和 handoff.py。另将 [control.yml](../code/release-management/bridge/control.yml) 复制为根 .gitlab-ci.yml。只有部门授权管理员能维护，保护 main，禁止流水线变量覆盖。不要向供应商共享 |
 | platform/gitops | 按[集群侧手册](https://github.com/1056604657/gitops/blob/main/manuals/bridge.md)复制部署输入。共享一个内部私有仓库。控制任务用单独写入身份 |
@@ -85,4 +87,4 @@ sqlite3 -readonly /var/lib/delivery/delivery.db 'SELECT seq,stamp,id,phase,sent 
 python3 bridge/controller.py reconcile --issue 7 --config /etc/delivery/service.json --tools /opt/delivery/tools --state /var/lib/delivery
 ```
 
-其他阶段不确定、实际部分失败或基线不符时继续停发。仅可按预案人工核实与恢复。本版没有通用解锁、自动回退或数据库执行器。单机日志无法替代独立防篡改审计。控制器检查到集群实际接收之间仍有时间差，尚无目标端独立授权与过期拒绝能力，不能据此开放生产。
+其他阶段不确定、实际部分失败或基线不符时继续停发。仅可按预案人工核实与恢复。本版没有通用解锁、自动回退或数据库执行器。单机日志无法替代独立防篡改审计。本版增加了集群侧授权复查和短时拒绝机制。已通过准入的请求仍可能继续，尚未完成真实控制面、撤回竞态及恢复验证，不能开放生产。

@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [取固定版本](../COPY.md) · [镜像清单](../code/intranet/images.json) · [站点参数](../code/intranet/site.example.json) · [GitLab 联调](bridge.md)
 
-**适用范围**　v0.10-lab 的五个 Linux amd64 示例。按百度云不能访问境外站点设计。即使以后 Runner 在机房，也沿用白名单。示例域名 .invalid 故意不可用。内部地址、账号、证书、配置和制品不得回传公共仓库。
+**适用范围**　v0.11-lab 的五个 Linux amd64 示例。按百度云不能访问境外站点设计。即使以后 Runner 在机房，也沿用白名单。示例域名 .invalid 故意不可用。内部地址、账号、证书、配置和制品不得回传公共仓库。
 
 ## 一　Dockerfile 验收
 
