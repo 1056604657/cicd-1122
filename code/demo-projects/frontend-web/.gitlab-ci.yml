@@ -1,0 +1,5 @@
+# Sandbox convenience only. Configure the external entry point in project settings.
+include:
+  - project: delivery-lab/platform/ci-templates
+    ref: lab-v0.8
+    file: /frontend-web.yml

@@ -1,0 +1,109 @@
+# GitLab external CI file. One service per project in this pilot.
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web")'
+    - when: never
+
+stages: [verify, quality, package, inspect, candidate]
+
+default:
+  tags: [lab-build]
+  interruptible: true
+
+.verify:
+  stage: verify
+  script:
+    - test ! -e image
+    - sh verify.sh
+    - test -d image
+  artifacts:
+    expire_in: 1 day
+
+source-security:
+  stage: verify
+  image:
+    name: aquasec/trivy:0.65.0@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436
+    entrypoint: [""]
+  script:
+    - trivy fs --ignorefile /dev/null --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 --format json --output source.json .
+  artifacts:
+    access: maintainer
+    when: always
+    paths: [source.json]
+    expire_in: 7 days
+
+.quality:
+  tags: [lab-analysis]
+  stage: quality
+  dependencies: [verify]
+  image:
+    name: sonarsource/sonar-scanner-cli:11@sha256:46341f2c2dc560381414e90347885f5cddc716db080adcbafc1cac13e1473094
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - test -n "$SONAR_HOST_URL" && test -n "$SONAR_TOKEN"
+    - >-
+      sonar-scanner -Dsonar.projectKey="lab-$CI_PROJECT_ID"
+      -Dsonar.scm.revision="$CI_COMMIT_SHA" -Dsonar.qualitygate.wait=true
+      -Dsonar.qualitygate.timeout=600 -Dsonar.exclusions="image/**,coverage/**,target/**"
+      $COVERAGE_ARGS
+    - test -s .scannerwork/report-task.txt
+  artifacts:
+    paths: [.scannerwork/report-task.txt]
+    expire_in: 7 days
+
+package:
+  stage: package
+  dependencies: [verify]
+  image:
+    name: moby/buildkit:v0.23.2-rootless@sha256:cab936745de5d673465948f1e93ff4d6e372bbe33f218afd3314eba45a6f85a9
+    entrypoint: [""]
+  script:
+    - >-
+      buildctl-daemonless.sh build --frontend dockerfile.v0
+      --local context=image --local dockerfile=.
+      --opt build-arg:REVISION="$CI_COMMIT_SHA"
+      --opt platform=linux/amd64
+      --output type=docker,name=demo:"$CI_COMMIT_SHA",dest=bundle.tar
+    - sha256sum bundle.tar > bundle.sha256
+  artifacts:
+    paths: [bundle.tar, bundle.sha256]
+    expire_in: 1 day
+
+image-security:
+  stage: inspect
+  dependencies: [package]
+  image:
+    name: aquasec/trivy:0.65.0@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436
+    entrypoint: [""]
+  script:
+    - sha256sum -c bundle.sha256
+    - trivy image --input bundle.tar --format cyclonedx --output sbom.cdx.json
+    - trivy image --ignorefile /dev/null --input bundle.tar --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 --format json --output scan.json
+  artifacts:
+    access: maintainer
+    when: always
+    paths: [sbom.cdx.json, scan.json]
+    expire_in: 7 days
+
+candidate:
+  stage: candidate
+  image: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+  dependencies: [package, source-security, quality, image-security]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - sha256sum -c bundle.sha256
+    - |
+      set -eu
+      for f in source.json .scannerwork/report-task.txt sbom.cdx.json scan.json; do
+        test -s "$f"
+      done
+      sha256sum bundle.tar source.json .scannerwork/report-task.txt sbom.cdx.json scan.json > evidence.sha256
+      printf '%s\n' "$CI_PROJECT_ID" "$CI_PIPELINE_ID" "$CI_COMMIT_SHA" > source.ref
+  artifacts:
+    access: maintainer
+    paths: [bundle.tar, evidence.sha256, source.ref, source.json, .scannerwork/report-task.txt, sbom.cdx.json, scan.json]
+    expire_in: 7 days

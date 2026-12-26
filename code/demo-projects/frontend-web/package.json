@@ -1,0 +1,6 @@
+{
+  "name":"frontend-web","version":"0.8.0","private":true,"type":"module",
+  "scripts":{"build":"vite build","test":"vitest run --coverage"},
+  "dependencies":{"vue":"3"},
+  "devDependencies":{"vite":"7","vitest":"4","@vitest/coverage-v8":"4"}
+}

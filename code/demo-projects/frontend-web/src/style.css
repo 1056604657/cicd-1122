@@ -1,0 +1,6 @@
+body { margin: 0; background: #102538; color: #fafcff; font: 16px system-ui; }
+main { margin: 14vh auto; width: min(80%, 36rem); border-top: 3px solid #5ae6bb; padding: 2rem 0; }
+small, strong { letter-spacing: .15em; color: #5ae6bb; }
+h1 { margin: .5em 0 1.5em; font-weight: 600; }
+p { color: #b6cadd; margin: 2em 0 .4em; }
+code { overflow-wrap: anywhere; }

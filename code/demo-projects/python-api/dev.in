@@ -1,0 +1,8 @@
+-r requirements.in
+ruff
+pytest
+pytest-cov
+httpx<0.29
+setuptools
+wheel
+pip

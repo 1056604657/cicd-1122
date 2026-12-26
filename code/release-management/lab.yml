@@ -1,0 +1,13 @@
+# Isolated joint regression project. No production variables or write credentials.
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+    - when: never
+stages: [rehearsal]
+rehearsal:
+  stage: rehearsal
+  tags: [lab-regression]
+  script:
+    - git --version
+    - kustomize version
+    - sh ci/tools/check.sh gitops

@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "module":"Node16", "target":"ES2022", "outDir":"dist",
+    "experimentalDecorators":true, "emitDecoratorMetadata":true,
+    "strict":true, "isolatedModules":true, "skipLibCheck":true
+  },
+  "include":["src/**/*.ts"]
+}

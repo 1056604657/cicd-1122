@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "demoapi"
+version = "0.8.0"
+requires-python = ">=3.12"
+dependencies = ["fastapi", "uvicorn"]
+
+[tool.setuptools]
+py-modules = ["demoapi"]

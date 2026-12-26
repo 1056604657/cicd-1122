@@ -1,0 +1,11 @@
+{
+  "project": "project-a",
+  "approvers": ["pm-a", "pm-backup-a"],
+  "admins": ["ops-a", "ops-b"],
+  "services": ["java-api", "python-api", "go-api", "node-api", "frontend-web"],
+  "dba": ["dba-a"],
+  "modes": ["A"],
+  "required": ["tests", "source", "quality", "image", "sbom", "signature", "stg", "acceptance", "security_review"],
+  "skippable": ["quality"],
+  "registry": "registry.example.invalid/project-a"
+}
