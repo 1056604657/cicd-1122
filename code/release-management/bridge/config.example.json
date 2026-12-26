@@ -6,7 +6,7 @@
   "registry": "registry.example.invalid/project-a",
   "signing_key": "project-a-lab",
   "sonar": "https://sonar.example.invalid",
-  "ci_config_path": "go-api.yml@delivery-lab/platform/ci-templates:lab-v0.9",
+  "ci_config_path": "go-api.yml@delivery-lab/platform/ci-templates:lab-v0.10",
   "source_id": 101,
   "requests_id": 102,
   "bot_id": 103,

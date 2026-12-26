@@ -2,7 +2,7 @@ include:
 - local: /common.yml
 verify:
   extends: .verify
-  image: node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+  image: ccr.example.invalid/platform/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
   artifacts:
     paths:
     - image/
@@ -11,3 +11,14 @@ quality:
   extends: .quality
   variables:
     COVERAGE_ARGS: -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+
+package:
+  extends: .package
+  before_script:
+    - |
+      set -eu
+      test ! -L Dockerfile && test ! -L Dockerfile.dockerignore || exit 1
+      sha256sum -c - <<'PINNED'
+      646a56ad0c05638edffb824948db5dc9d5cf3b53e3e9e4626807bc2df7be9871  Dockerfile
+      a9195adeaafd302e24392f7910f01fd2cb3f9d11ee448286842cacd251714282  Dockerfile.dockerignore
+      PINNED

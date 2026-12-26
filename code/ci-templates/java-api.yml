@@ -2,7 +2,7 @@ include:
 - local: /common.yml
 verify:
   extends: .verify
-  image: maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320
+  image: ccr.example.invalid/platform/maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320
   artifacts:
     paths:
     - image/
@@ -15,3 +15,14 @@ quality:
   extends: .quality
   variables:
     COVERAGE_ARGS: -Dsonar.java.binaries=target/classes -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+
+package:
+  extends: .package
+  before_script:
+    - |
+      set -eu
+      test ! -L Dockerfile && test ! -L Dockerfile.dockerignore || exit 1
+      sha256sum -c - <<'PINNED'
+      40ba2ab65ab21af64bab772f4be05f9b6d905577d305f464f2d254418ae347dc  Dockerfile
+      7925e206addeccbfc39ab0841ae07b16cfa44e1589b5290e4c70d2f18a67239f  Dockerfile.dockerignore
+      PINNED

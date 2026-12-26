@@ -2,7 +2,7 @@ include:
 - local: /common.yml
 verify:
   extends: .verify
-  image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+  image: ccr.example.invalid/platform/golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
   artifacts:
     paths:
     - image/
@@ -11,3 +11,14 @@ quality:
   extends: .quality
   variables:
     COVERAGE_ARGS: -Dsonar.go.coverage.reportPaths=coverage.out
+
+package:
+  extends: .package
+  before_script:
+    - |
+      set -eu
+      test ! -L Dockerfile && test ! -L Dockerfile.dockerignore || exit 1
+      sha256sum -c - <<'PINNED'
+      49996e09109f42a81d4b1eef7275bea4823900862b1000a00eaa66164b9ebaf8  Dockerfile
+      f2dd26401664d46496219c6b4936060d0a1d7a3b7903c106ac4599ef16c85d3b  Dockerfile.dockerignore
+      PINNED

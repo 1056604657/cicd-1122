@@ -1,0 +1,9 @@
+{
+  "hosts": ["ccr.example.invalid", "packages.example.invalid"],
+  "images": "ccr.example.invalid/platform",
+  "maven": "https://packages.example.invalid/repository/maven/",
+  "npm": "https://packages.example.invalid/repository/npm/",
+  "pypi": "https://packages.example.invalid/repository/pypi/simple/",
+  "go": "https://packages.example.invalid/repository/go",
+  "sumdb": "https://packages.example.invalid/repository/sumdb"
+}

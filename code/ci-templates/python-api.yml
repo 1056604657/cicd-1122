@@ -2,7 +2,7 @@ include:
 - local: /common.yml
 verify:
   extends: .verify
-  image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+  image: ccr.example.invalid/platform/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
   artifacts:
     paths:
     - image/
@@ -14,3 +14,14 @@ quality:
   extends: .quality
   variables:
     COVERAGE_ARGS: -Dsonar.python.coverage.reportPaths=coverage.xml
+
+package:
+  extends: .package
+  before_script:
+    - |
+      set -eu
+      test ! -L Dockerfile && test ! -L Dockerfile.dockerignore || exit 1
+      sha256sum -c - <<'PINNED'
+      ad56242e1803c490107a1df908da7878331ce0be4965cadf75b5661105d75cbe  Dockerfile
+      fd455b5dfa960bddc150f67f9f84ac2fe5f14688f7f470e4c74e55d3f3b57c6a  Dockerfile.dockerignore
+      PINNED

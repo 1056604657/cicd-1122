@@ -23,10 +23,10 @@ default:
 source-security:
   stage: verify
   image:
-    name: aquasec/trivy:0.65.0@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436
+    name: ccr.example.invalid/platform/trivy:0.65.0@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436
     entrypoint: [""]
   script:
-    - trivy fs --ignorefile /dev/null --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 --format json --output source.json .
+    - trivy fs --offline-scan --disable-telemetry --skip-version-check --skip-check-update --db-repository ccr.example.invalid/platform/trivy-db:2 --java-db-repository ccr.example.invalid/platform/trivy-java-db:1 --ignorefile /dev/null --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 --format json --output source.json .
   artifacts:
     access: maintainer
     when: always
@@ -38,7 +38,7 @@ source-security:
   stage: quality
   dependencies: [verify]
   image:
-    name: sonarsource/sonar-scanner-cli:11@sha256:46341f2c2dc560381414e90347885f5cddc716db080adcbafc1cac13e1473094
+    name: ccr.example.invalid/platform/sonar-scanner-cli:11@sha256:46341f2c2dc560381414e90347885f5cddc716db080adcbafc1cac13e1473094
     entrypoint: [""]
   variables:
     GIT_DEPTH: "0"
@@ -54,18 +54,18 @@ source-security:
     paths: [.scannerwork/report-task.txt]
     expire_in: 7 days
 
-package:
+.package:
   stage: package
   dependencies: [verify]
   image:
-    name: moby/buildkit:v0.23.2-rootless@sha256:cab936745de5d673465948f1e93ff4d6e372bbe33f218afd3314eba45a6f85a9
+    name: ccr.example.invalid/platform/buildkit:v0.23.2-rootless@sha256:cab936745de5d673465948f1e93ff4d6e372bbe33f218afd3314eba45a6f85a9
     entrypoint: [""]
   script:
     - >-
       buildctl-daemonless.sh build --frontend dockerfile.v0
       --local context=image --local dockerfile=.
       --opt build-arg:REVISION="$CI_COMMIT_SHA"
-      --opt platform=linux/amd64
+      --opt force-network-mode=none --opt platform=linux/amd64
       --output type=docker,name=demo:"$CI_COMMIT_SHA",dest=bundle.tar
     - sha256sum bundle.tar > bundle.sha256
   artifacts:
@@ -76,12 +76,12 @@ image-security:
   stage: inspect
   dependencies: [package]
   image:
-    name: aquasec/trivy:0.65.0@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436
+    name: ccr.example.invalid/platform/trivy:0.65.0@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436
     entrypoint: [""]
   script:
     - sha256sum -c bundle.sha256
-    - trivy image --input bundle.tar --format cyclonedx --output sbom.cdx.json
-    - trivy image --ignorefile /dev/null --input bundle.tar --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 --format json --output scan.json
+    - trivy image --offline-scan --disable-telemetry --skip-version-check --skip-check-update --db-repository ccr.example.invalid/platform/trivy-db:2 --java-db-repository ccr.example.invalid/platform/trivy-java-db:1 --input bundle.tar --format cyclonedx --output sbom.cdx.json
+    - trivy image --offline-scan --disable-telemetry --skip-version-check --skip-check-update --db-repository ccr.example.invalid/platform/trivy-db:2 --java-db-repository ccr.example.invalid/platform/trivy-java-db:1 --ignorefile /dev/null --input bundle.tar --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 --format json --output scan.json
   artifacts:
     access: maintainer
     when: always
@@ -90,7 +90,7 @@ image-security:
 
 candidate:
   stage: candidate
-  image: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+  image: ccr.example.invalid/platform/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
   dependencies: [package, source-security, quality, image-security]
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

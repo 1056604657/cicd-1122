@@ -60,7 +60,7 @@ class Fake:
         if path == "":
             return dict(
                 id=101,
-                ci_config_path="go-api.yml@delivery-lab/platform/ci-templates:lab-v0.9",
+                ci_config_path="go-api.yml@delivery-lab/platform/ci-templates:lab-v0.10",
             )
         if path == "/pipelines/912":
             return dict(

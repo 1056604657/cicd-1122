@@ -1,4 +1,9 @@
 set -eu
+export GOENV=off GOWORK=off GOTOOLCHAIN=local
+export GOPROXY=https://packages.example.invalid/repository/go
+export GOSUMDB='sum.golang.org https://packages.example.invalid/repository/sumdb'
+export GOPRIVATE='' GONOPROXY=none GONOSUMDB=none GOVCS='*:off'
+go telemetry off
 test -z "$(gofmt -l *.go)"
 go mod verify
 go vet -tags=nomsgpack ./...
