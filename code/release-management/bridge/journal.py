@@ -4,6 +4,7 @@ import fcntl
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from http_api import check, teams
@@ -38,6 +39,13 @@ class Journal:
             and not (self.root / ("STOP-" + self.service)).exists(),
             "frozen",
         )
+
+    @contextmanager
+    def admission(self):
+        # Kernel releases this distinct lease on exit, including a worker crash.
+        with (self.root / "admission.lock").open("a") as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
 
     def get(self, rid):
         row = self.db.execute(

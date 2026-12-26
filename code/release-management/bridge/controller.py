@@ -149,16 +149,29 @@ class Controller:
 
         baseline()
         self.d.manifest(record)
+        self.d.admission_ready()
         guard(False)
         self.j.put(rid, "merging", data)
         self.review.merge(ref)
         baseline()
+        self.d.admission_ready()
         self.j.put(rid, "writing", data)
         self.d.push(record, previous, guard)
         self.j.put(rid, "syncing", data)
-        self.d.sync(record, guard)
-        self.j.put(rid, "observing", data)
-        self.d.observe(record, meta["sha"])
+
+        def authorize():
+            self.d.admission_ready()
+            guard()
+            check("admit_from" not in data, "duplicate synchronization")
+            data["admit_from"] = int(time.time())
+            self.j.put(rid, "syncing", data)
+
+        with self.j.admission():
+            self.d.sync(record, authorize)
+            check("admit_from" in data, "missing admission lease")
+            self.j.put(rid, "observing", data)
+            self.d.observe(record, meta["sha"])
+            self.d.admission_ready()
         self.j.put(rid, "completed", data)
 
     def reconcile(self, iid):
@@ -179,6 +192,7 @@ class Controller:
         check(
             supply.verify(self.c, plan["evidence"]) == record["image"], "registry drift"
         )
+        self.d.admission_ready()
         self.d.observe(record, plan["evidence"]["sha"])
         self.d.unchanged()
         data["reconciled_from"] = phase

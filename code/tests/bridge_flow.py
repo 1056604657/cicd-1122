@@ -1,6 +1,7 @@
 """Offline contract tests. Real Git clones, snapshots and pushes, fake external responses."""
 
 import base64
+import copy
 import datetime
 import json
 import shutil
@@ -11,12 +12,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = Path(sys.argv.pop(1)).resolve()
 BRIDGE = ROOT / "release-management" / "bridge"
 sys.path[:0] = [str(BRIDGE), str(TOOLS / "tools")]
+import admission
 import approval
 import controller
+import objects
 import supply
 from delivery import Delivery
 from journal import Journal
@@ -60,7 +65,7 @@ class Fake:
         if path == "":
             return dict(
                 id=101,
-                ci_config_path="go-api.yml@delivery-lab/platform/ci-templates:lab-v0.10",
+                ci_config_path="go-api.yml@delivery-lab/platform/ci-templates:lab-v0.11",
             )
         if path == "/pipelines/912":
             return dict(
@@ -159,6 +164,9 @@ class Flow(unittest.TestCase):
         self.remote = self.root / "remote.git"
         git(src, "clone", "--bare", "-q", str(src), str(self.remote))
         self.c = json.loads((BRIDGE / "config.example.json").read_text())
+        self.c.update(enabled=True, policy_revision="offline-test")
+        self.ready = True
+        self.on_sync = None
         self.c["gitops"] = str(self.remote)
         self.fake = Fake()
         self.pm = approval.Review(self.c, self.fake.requests)
@@ -190,9 +198,17 @@ class Flow(unittest.TestCase):
             d.read = lambda *a: None
             d.pods = lambda *a: {"items": []}
 
+            def check_gate():
+                if not self.ready:
+                    raise ValueError("gate missing")
+
+            d.admission_ready = check_gate
+
             def sync(record, guard):
                 guard()
                 self.syncs += 1
+                if self.on_sync:
+                    self.on_sync(self.j.get(self.issue)[1])
                 if self.fail_sync:
                     raise TimeoutError("lost reply")
 
@@ -304,6 +320,163 @@ class Flow(unittest.TestCase):
         self.sig = False
         self.assertRaises(ValueError, self.tick)
         self.assertFalse(self.fake.merged)
+
+    def test_missing_registration(self):
+        self.tick()
+        self.fake.voter = 401
+        self.ready = False
+        self.assertRaises(ValueError, self.tick)
+        self.assertFalse(self.fake.merged)
+        self.assertEqual(self.syncs, 0)
+
+    def test_admission(self):
+        self.tick()
+        self.fake.voter = 401
+
+        def exercise(data):
+            plan = data["plan"]
+            docs = {
+                o["kind"]: o for o in yaml.safe_load_all("\n".join(plan["rendered"]))
+            }
+
+            def call(kind="Deployment", op="CREATE", modify=None):
+                obj = copy.deepcopy(docs[kind])
+                group, resource = objects.KINDS[kind]
+                info = dict(
+                    uid="uid-1",
+                    userInfo={"username": self.c["argo_prd_user"]},
+                    object=obj,
+                    namespace="project-a-prd",
+                    name=obj["metadata"]["name"],
+                    operation=op,
+                    kind=dict(group=group, version="v1", kind=kind),
+                    resource=dict(group=group, version="v1", resource=resource),
+                )
+                if op == "UPDATE":
+                    info["oldObject"] = copy.deepcopy(obj)
+                if modify:
+                    modify(info)
+                return admission.review(
+                    dict(
+                        apiVersion=admission.API, kind="AdmissionReview", request=info
+                    ),
+                    lambda i: admission.decide(
+                        self.c, self.root, i, self.fake, self.fake.requests
+                    ),
+                )["response"]["allowed"]
+
+            self.request_gate = call
+            for kind in docs:
+                self.assertTrue(call(kind))
+                self.assertTrue(call(kind, "UPDATE"))
+                self.assertFalse(call(kind, "DELETE"))
+
+            def defaults(i):
+                obj = i["object"]
+                obj["metadata"].update(
+                    uid="1",
+                    generation=1,
+                    labels={
+                        **obj["metadata"]["labels"],
+                        "app.kubernetes.io/instance": "project-a-prd-go-api",
+                    },
+                )
+                pod = obj["spec"]["template"]["spec"]
+                pod.update(
+                    restartPolicy="Always",
+                    dnsPolicy="ClusterFirst",
+                    schedulerName="default-scheduler",
+                )
+                pod["containers"][0]["livenessProbe"].update(
+                    successThreshold=1, failureThreshold=3
+                )
+
+            self.assertTrue(call(modify=defaults))
+            self.assertTrue(
+                call(
+                    "Service",
+                    modify=lambda i: i["object"]["spec"].update(
+                        clusterIP="10.0.0.2",
+                        clusterIPs=["10.0.0.2"],
+                        ipFamilies=["IPv4"],
+                    ),
+                )
+            )
+
+            def pod(i):
+                return i["object"]["spec"]["template"]["spec"]
+
+            changes = [
+                lambda i: i.update(namespace="project-b-prd"),
+                lambda i: i.update(userInfo={"username": "supplier"}),
+                lambda i: i.update(subResource="scale"),
+                lambda i: pod(i)["containers"][0].update(
+                    image="registry.example.invalid/project-a/go-api:latest"
+                ),
+                lambda i: pod(i)["containers"][0].update(
+                    image=plan["target"]["image"][:-1] + "f"
+                ),
+                lambda i: pod(i).update(initContainers=[{"name": "unexpected"}]),
+                lambda i: pod(i)["containers"][0].update(command=["unexpected"]),
+                lambda i: pod(i).update(serviceAccountName="different"),
+                lambda i: pod(i)["containers"][0]["securityContext"].update(
+                    privileged=True
+                ),
+                lambda i: i["object"]["metadata"].update(
+                    annotations={"unapproved": "true"}
+                ),
+                lambda i: i["object"]["spec"].update(replicas=9),
+            ]
+            for change in changes:
+                self.assertFalse(call(modify=change))
+            self.assertFalse(
+                call(
+                    "ConfigMap",
+                    modify=lambda i: i["object"]["data"].update(environment="stg"),
+                )
+            )
+            self.assertFalse(
+                call(
+                    "Service",
+                    modify=lambda i: i["object"]["spec"].update(type="NodePort"),
+                )
+            )
+            self.sig = False
+            self.assertFalse(call())
+            self.sig = True
+            self.fake.voter = 301
+            self.assertFalse(call())
+            self.fake.voter = 401
+            self.fake.state = "closed"
+            self.assertFalse(call())
+            self.fake.state = "opened"
+            stop = self.root / "STOP-go-api"
+            stop.touch()
+            self.assertFalse(call())
+            stop.unlink()
+            with patch("time.time", return_value=data["admit_from"] + 120):
+                self.assertFalse(call())
+            self.fake.action["content"] += " "
+            self.assertFalse(call())
+            self.fake.action["content"] = self.fake.action["content"][:-1]
+            with patch.object(supply, "verify", side_effect=TimeoutError):
+                self.assertFalse(call())
+            self.assertTrue(call())
+
+        self.on_sync = exercise
+        self.tick()
+        self.assertFalse(self.request_gate())
+
+    def test_lost_worker_closes_admission(self):
+        self.tick()
+        self.fake.voter = 401
+        self.fail_sync = True
+        self.on_sync = lambda data: self.assertEqual(
+            admission.active(self.root, "go-api"), data
+        )
+        self.assertRaises(TimeoutError, self.tick)
+        with self.assertRaisesRegex(ValueError, "no active sync"):
+            admission.active(self.root, "go-api")
 
     def test_concurrent_writer(self):
         with tempfile.TemporaryDirectory() as w1, tempfile.TemporaryDirectory() as w2:

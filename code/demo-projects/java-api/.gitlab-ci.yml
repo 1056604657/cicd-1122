@@ -1,5 +1,5 @@
 # Sandbox convenience only. Configure the external entry point in project settings.
 include:
   - project: delivery-lab/platform/ci-templates
-    ref: lab-v0.10
+    ref: lab-v0.11
     file: /java-api.yml

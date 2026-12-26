@@ -1,0 +1,252 @@
+"""Read-only AdmissionReview v1 server. Single service, isolated Linux pilot only."""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import sqlite3
+import ssl
+import sys
+import threading
+import time
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import supply
+from approval import Review, fingerprint, intent, utc
+from http_api import GitLab, check
+from objects import compare
+
+API = "admission.k8s.io/v1"
+MAX_LEASE = 120
+
+
+def active(root, service):
+    # A different process must still hold the controller's exclusive lease.
+    with (root / "admission.lock").open("rb") as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            raise ValueError("no active sync")
+    for name in ("STOP", "STOP-" + service):
+        check(not os.path.lexists(root / name), "frozen")
+    uri = (root / "delivery.db").resolve(strict=True).as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        (row,) = db.execute(
+            "SELECT id,document FROM releases WHERE phase IN ('syncing','observing')"
+        ).fetchall()
+        rid, raw = row
+        data = json.loads(raw)
+        plan = data["plan"]
+        number = plan["request"]["pipeline"]
+        tested = db.execute(
+            "SELECT document FROM releases WHERE id=? AND phase='tested'",
+            (f"{service}-ci-{number}",),
+        ).fetchone()
+        check(
+            tested
+            and json.loads(tested[0])
+            == dict(
+                meta=plan["evidence"], record=plan["tested"], policy=plan["policy"]
+            ),
+            "STG record",
+        )
+        check(
+            rid == plan["id"] == f"{service}-issue-{plan['request']['iid']}",
+            "release identity",
+        )
+        return data
+
+
+def window(c, data):
+    now = time.time()
+    plan = data["plan"]
+    request = plan["request"]
+    check(
+        utc(request["start"]) <= data["admit_from"] <= now <= utc(request["last_start"])
+        and now - data["admit_from"] < MAX_LEASE,
+        "expired lease",
+    )
+    check(
+        0 <= now - plan["evidence"]["checked"] <= c["max_age_seconds"], "stale evidence"
+    )
+
+
+def decide(c, root, info, source, requests):
+    check(
+        c["enabled"] is True and c["policy_revision"] != "replace-before-lab",
+        "disabled",
+    )
+    check(
+        info["userInfo"]["username"] == c["argo_prd_user"]
+        and re.fullmatch(
+            r"system:serviceaccount:[a-z0-9.-]+:[a-z0-9.-]+", c["argo_prd_user"]
+        ),
+        "wrong actor",
+    )
+    service = c["service"]
+    data = active(root, service)
+    window(c, data)
+    plan = data["plan"]
+    check(plan["policy"] == fingerprint(c), "policy changed")
+    request, meta, ref = plan["request"], plan["evidence"], data["mr"]
+    check(
+        ref["path"] == "requests/" + plan["id"] + ".json"
+        and ref["branch"] == "release/" + plan["id"]
+        and type(ref["iid"]) is int
+        and ref["iid"] > 0,
+        "MR binding",
+    )
+    check(
+        meta["project"] == c["source_id"] and meta["pipeline"] == request["pipeline"],
+        "source",
+    )
+    target = plan["target"]
+    check(
+        target["environment"] == "prd"
+        and plan["tested"]["environment"] == "stg"
+        and target["service"] == plan["tested"]["service"] == service
+        and target["path"]
+        == f"projects/project-a/{service}/prd/cluster-a-prd/snapshots/{target['snapshot']}",
+        "target binding",
+    )
+    compare(info, plan)
+    check(
+        target["image"] == plan["tested"]["image"] == supply.verify(c, meta),
+        "unsigned or replaced image",
+    )
+    check(
+        Review(c, requests).approved(ref, plan, merged=True) == data["pm"],
+        "approval changed",
+    )
+    check(intent(c, source, request["iid"]) == request, "issue withdrawn or changed")
+    check(active(root, service) == data, "lease changed during verification")
+    window(c, data)
+    return plan["id"]
+
+
+def review(value, authorize):
+    check(
+        value["apiVersion"] == API and value["kind"] == "AdmissionReview",
+        "review envelope",
+    )
+    info = value["request"]
+    uid = info["uid"]
+    check(isinstance(uid, str) and 0 < len(uid) <= 128, "UID")
+    response = dict(uid=uid, allowed=False)
+    event = dict(uid=uid)
+    try:
+        event["release"] = authorize(info)
+        response["allowed"] = True
+    except Exception as exc:
+        # Never send API payloads, command lines or tokens in errors.
+        event["failure"] = type(exc).__name__
+        response["status"] = dict(
+            code=403,
+            message="Release gate denied. Check approval, evidence, target and lease.",
+        )
+    print(
+        json.dumps(dict(event, allowed=response["allowed"])),
+        file=sys.stderr,
+        flush=True,
+    )
+    return dict(apiVersion=API, kind="AdmissionReview", response=response)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        try:
+            length = int(self.headers["Content-Length"])
+            check(
+                self.path == "/validate"
+                and self.headers.get_content_type() == "application/json"
+                and not self.headers.get("Transfer-Encoding")
+                and 0 < length <= 1048576,
+                "invalid request",
+            )
+            start = time.monotonic()
+
+            def authorize(info):
+                rid = self.server.authorize(info)
+                check(time.monotonic() - start < 18, "deadline")
+                return rid
+
+            result = review(json.loads(self.rfile.read(length)), authorize)
+            payload = json.dumps(result).encode()
+        except Exception:
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+class Server(ThreadingHTTPServer):
+    def __init__(self, address, tls, authorize):
+        super().__init__(address, Handler)
+        self.tls = tls
+        self.authorize = authorize
+        self.slots = threading.BoundedSemaphore(8)
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, address)
+
+    def process_request_thread(self, request, address):
+        try:
+            request.settimeout(5)
+            with self.tls.wrap_socket(request, server_side=True) as conn:
+                self.finish_request(conn, address)
+        except OSError:
+            pass
+        finally:
+            request.close()
+            self.slots.release()
+
+
+def serve():
+    p = argparse.ArgumentParser()
+    for field in ("config", "state", "cert", "key"):
+        p.add_argument("--" + field, type=Path, required=True)
+    p.add_argument("--listen", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8443)
+    args = p.parse_args()
+    c = json.loads(args.config.read_text())
+    check(
+        c["enabled"] is True and c["policy_revision"] != "replace-before-lab",
+        "disabled",
+    )
+    check(
+        set(c["supplier_ids"]).isdisjoint(c["pm_ids"])
+        and c["bot_id"] not in c["pm_ids"],
+        "roles",
+    )
+    source = GitLab(c["gitlab"], c["source_id"], "SOURCE_READ")
+    requests = GitLab(c["gitlab"], c["requests_id"], "REQUESTS_READ")
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(args.cert, args.key)
+
+    def authorize(info):
+        return decide(c, args.state, info, source, requests)
+
+    with Server((args.listen, args.port), tls, authorize) as server:
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    serve()

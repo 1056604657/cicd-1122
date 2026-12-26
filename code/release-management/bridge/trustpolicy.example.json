@@ -1,0 +1,10 @@
+{
+  "version": "1.0",
+  "trustPolicies": [{
+    "name": "project-a-go-api",
+    "registryScopes": ["registry.example.invalid/project-a/go-api"],
+    "signatureVerification": {"level": "strict"},
+    "trustStores": ["ca:project-a-lab"],
+    "trustedIdentities": ["x509.subject: C=CN, O=Example Lab, CN=Release Signer"]
+  }]
+}

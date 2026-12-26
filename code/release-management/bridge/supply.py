@@ -180,12 +180,44 @@ def repo_tag(c, meta):
     return repository(c) + ":candidate-" + str(meta["pipeline"])
 
 
+def strict_policy(c):
+    # One isolated Notation profile per service, no matching fallback or overrides.
+    store = c["notation_store"]
+    identity = c["notation_identity"]
+    check(
+        re.fullmatch(r"ca:[A-Za-z0-9_.-]+", store)
+        and identity.startswith("x509.subject: ")
+        and "*" not in identity,
+        "pinned signer required",
+    )
+    policy = json.loads(run("notation", "policy", "show"))
+    (rule,) = policy["trustPolicies"]
+    check(
+        policy["version"] == "1.0"
+        and set(policy) == {"version", "trustPolicies"}
+        and set(rule)
+        == {
+            "name",
+            "registryScopes",
+            "signatureVerification",
+            "trustStores",
+            "trustedIdentities",
+        }
+        and rule["registryScopes"] == [repository(c)]
+        and rule["signatureVerification"] == {"level": "strict"}
+        and rule["trustStores"] == [store]
+        and rule["trustedIdentities"] == [identity],
+        "untrusted Notation policy",
+    )
+
+
 def verify(c, meta):
     digest = meta["digest"]
     check(re.fullmatch("sha256:[a-f0-9]{64}", digest), "digest")
     image = repository(c) + "@" + digest
     check(run("crane", "digest", repo_tag(c, meta)) == digest, "candidate tag moved")
     check(run("crane", "digest", image) == digest, "registry mismatch")
+    strict_policy(c)
     run("notation", "verify", image)
     return image
 
@@ -222,6 +254,7 @@ def sign(c, meta, uploaded):
         == meta["digest"],
         "tag changed",
     )
+    strict_policy(c)
     run("notation", "sign", "--key", c["signing_key"], image)
     verify(c, meta)
     return meta
