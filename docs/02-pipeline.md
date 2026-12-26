@@ -1,124 +1,84 @@
-# 02　看懂流水线、镜像和部署
+# 02　流水线与部署架构
 
-[首页](../README.md)　·　[上一章　一次发版](01-overview.md)　·　[下一章　审批实操](03-release.md)
+[文档首页](../README.md) · [管理范围与职责](01-overview.md) · [生产发布操作规范](03-release.md)
 
-**找到流水线 912，先看它属于哪个项目。** 在 GitLab 中，业务项目负责把代码做成候选包，控制项目负责核验和部署，审批项目负责保存生产申请。三个项目的流水线都会显示成功或失败，含义各不相同。
+## 业务流水线
 
-## 从哪里开始看
+供应商在公司 GitLab 开发或从外部仓库提交代码，均须运行公司管理的 CI 模板。业务项目通过 **Build → Pipelines** 查询执行结果。外部流水线记录不能替代内部验证。
 
-供应商可以在自己的系统开发，也可以直接在公司 GitLab 开发。两种方式最后都要把待交付的代码提交到公司 GitLab，在公司管理的规则下重新检查。供应商自己系统里的绿色截图不能代替这次检查。
+[公共模板](../code/ci-templates/common.yml)允许 MR 事件及受保护默认分支的 `push`、`web` 事件。MR 执行前四个阶段，主干增加 `candidate`。控制器要求默认分支为 `main`。首阶段两个作业可并行运行。
 
-| GitLab 里的词 | 在配送说明这个例子里指什么 |
-|---|---|
-| 仓库、分支、提交 | 仓库保存代码及历史。供应商先在自己的分支改代码，每次提交都有唯一编号，主干 `main` 保存已合并的代码 |
-| 合并请求（Merge Request，MR） | 请求把一组修改合入主干。业务 MR 改程序，后面还有一张审批 MR 用来授权生产变更 |
-| 流水线（Pipeline） | 对某一份代码执行的一整套工作。每次运行有编号，例子中是 912 |
-| 阶段（Stage）和作业（Job） | 阶段规定先后顺序，作业是实际执行的任务。同一阶段可以同时做几项工作 |
-| Runner 和制品（Artifact） | Runner 是接任务的执行机器。打包文件、测试结果和扫描报告是作业留下的制品 |
-
-在业务项目进入 **Build → Pipelines**，打开对应的主干流水线。核对分支、提交号、时间和状态。点作业名可查看运行日志。受限报告看不到时，请运维提供这次运行的核验记录，避免索取管理员权限。
-
-## 五个阶段，六个作业
-
-提交业务 MR 时先跑前四个阶段。通过后供应商可以合入受保护的主干。主干重新运行这四个阶段，并增加第五阶段。第一个阶段有两个并行作业。
-
-| GitLab 显示的阶段 | 具体做什么 | 不通过时找谁 |
+| 阶段 | 作业 | 执行内容及证据 |
 |---|---|---|
-| ① `verify` 验证 | `verify` 编译或检查代码、跑自动化测试，`source-security` 用 Trivy 扫描依赖漏洞及可能泄露的密钥 | 供应商修正代码。发现密钥通知安全人员处理泄露和轮换 |
-| ② `quality` 质量 | 同名作业把分析提交给 SonarQube，等这次提交的质量结论 | 质量未达标找供应商。无法取得结果找平台运维 |
-| ③ `package` 打包 | 同名作业核对受管的 Dockerfile 打包规则，把允许交付的内容封装为 `bundle.tar`，计算校验值 | 运维核对模板，供应商核对打包内容 |
-| ④ `inspect` 检查成品 | `image-security` 再查打包后实际带入的漏洞和密钥，输出软件成分清单（SBOM）。高危和严重发现会阻断 | 供应商修复依赖或程序，基础镜像问题由运维处理 |
-| ⑤ `candidate` 生成候选 | 同名作业收齐镜像包、扫描报告、成分清单、提交号与来源，记录校验值 | 缺文件先看哪个上游作业没产出，禁止手工补造报告 |
+| `verify` | `verify` | 校验 `verify.sh` 摘要，执行语言对应的编译、测试及覆盖率检查，生成构建输出 |
+| `verify` | `source-security` | Trivy 扫描文件系统中的漏洞及敏感信息，输出 `source.json` |
+| `quality` | `quality` | SonarScanner 绑定提交号，最多等待质量门禁 600 秒，保留 `.scannerwork/report-task.txt` |
+| `package` | `package` | 校验 Dockerfile 及相关受管文件，使用 BuildKit 生成 `bundle.tar` 和 `bundle.sha256` |
+| `inspect` | `image-security` | Trivy 检查镜像和镜像配置，输出 `scan.json` 和 CycloneDX 成分清单 `sbom.cdx.json` |
+| `candidate` | `candidate` | 复核包校验值与报告文件，汇总制品，输出 `evidence.sha256` 和 `source.ref` |
 
-**到这里应用部署了吗？** 还没有。业务流水线 912 成功，意味着有一个待复核的包。业务流水线没有生产集群凭据。
+两项 Trivy 扫描均设置 `CRITICAL,HIGH` 和 `--exit-code 1`。SonarQube 质量规则由服务端配置。候选制品配置保留 7 天，发布证据时效另按服务策略计算。业务流水线不执行生产部署。
 
-**为什么源码和成品都要扫描？** 源码检查能发现依赖声明和代码中的问题。打包后还会带入基础运行环境和实际安装的库，必须再检查成品。安全结论缺失时，先查原因。
+### 语言模板与示例门槛
 
-<details>
-<summary>不同语言哪里不一样？展开查看五类示例的实际检查项</summary>
-
-| 示例 | 如何构建和测试 | 示例覆盖率门槛 |
+| 模板 | 构建与测试 | 覆盖率依据 |
 |---|---|---|
-| [Java](../code/demo-projects/java-api/) | JDK 21、Maven 测试打包，JaCoCo 统计 | 行覆盖率 75% |
-| [Go](../code/demo-projects/go-api/) | 检查模块、格式、静态问题和单元测试，编译可执行文件 | 语句覆盖率 75% |
-| [Python](../code/demo-projects/python-api/) | Ruff 检查、pytest 测试、制作安装包 | demoapi 模块 85% |
-| [Node.js](../code/demo-projects/node-api/) | ESLint 检查、Jest 测试、TypeScript 编译 | controller.ts 行覆盖率 80% |
-| [Vue 前端](../code/demo-projects/frontend-web/) | Vitest 测试、Vite 生成静态文件 | config.js 行覆盖率 90% |
+| [Java](../code/ci-templates/java-api.yml) | JDK 21、Maven、JaCoCo | [行覆盖率 75%](../code/demo-projects/java-api/pom.xml) |
+| [Go](../code/ci-templates/go-api.yml) | gofmt、模块校验、go vet、单元测试、编译 | [语句覆盖率 75%](../code/demo-projects/go-api/verify.sh) |
+| [Python](../code/ci-templates/python-api.yml) | Ruff、pytest、wheel | [demoapi 模块 85%](../code/demo-projects/python-api/verify.sh) |
+| [Node.js](../code/ci-templates/node-api.yml) | ESLint、Jest、TypeScript | [controller.ts 行覆盖率 80%](../code/demo-projects/node-api/package.json) |
+| [Vue](../code/ci-templates/frontend-web.yml) | Vitest、Vite | [config.js 行覆盖率 90%](../code/demo-projects/frontend-web/vite.config.js) |
 
-覆盖率表示测试运行到的代码范围。各示例的统计对象不同，这些数字不能横向排名，也不能证明配送说明符合需求。正式门槛由部门按应用风险和测试范围审定。五类示例共用[阶段定义](../code/ci-templates/common.yml)及发布流程。
+以上为示例项目阈值。统计范围不同，接入时须复核测试对象和门槛。平台固定部分脚本及打包文件的摘要，应用内测试代码和构建配置仍需代码评审。
 
-</details>
-
-## 候选包怎样进入 Kubernetes
-
-Kubernetes（简称 K8s）负责在一组机器上运行应用。下图中，实线表示谁发起操作或提交配置，虚线表示集群从仓库取镜像。**程序和部署清单分开保存。**
+## 制品与部署链路
 
 ```mermaid
 flowchart TD
-    A["公司 GitLab 业务项目"] --> B["CI 生成候选包和报告"]
-    B --> C["部门发布控制器"]
-    P["内部 PM 批准生产发布"] --> C
-    C -->|复扫后上传并签名| D["项目 PLF 的 CCR 镜像仓库"]
-    C -->|写入固定清单和目标| G["共享 GitOps 仓库"]
-    G --> S["STG 的 Argo CD 自动同步"]
-    G --> R["PRD 的 Argo CD 等指令"]
-    C -->|批准且到时才同步| R
+    A["GitLab 业务项目"] --> B["候选制品及报告"]
+    B --> C["发布控制器"]
+    P["审批项目 MR"] -->|生产授权| C
+    C -->|复核、上传、签名| D["项目 PLF 的 CCR"]
+    C -->|快照及目标| G["共享 GitOps 仓库"]
+    G --> S["STG Argo CD 自动同步"]
+    G --> R["PRD Argo CD"]
+    C -->|显式同步| R
     S --> T["STG 集群"]
     R --> U["PRD 集群"]
-    D -.->|拉取镜像| T
-    D -.->|拉取同一镜像| U
+    D -.->|镜像拉取| T
+    D -.->|相同摘要| U
 ```
 
-### 第一步　核验并保存程序
+### STG 部署
 
-部门的发布控制器是一组在受保护项目里运行的程序。运维手动运行或设置调度，选择 `stage` 时执行以下作业。
+受保护控制项目通过[控制流水线](../code/release-management/bridge/control.yml)执行 `action=stage`。触发方式为 GitLab 手动运行或计划任务。未配置调度时，业务主干成功后仍需运行控制任务。
 
-1. **collect** 读取最新主干流水线，核对来源、作业、执行机器和原始报告，查询质量结果并独立复扫镜像。最新一次还在运行或已失败时，不会改发旧版。
-2. **receipt 和 publish** 分别传递复核记录、上传镜像并回读摘要。镜像保存在项目 PLF 账号的百度云镜像仓库（CCR）。
-3. **sign** 把上传结果与独立复核记录比对，检查提交号和运行身份，按镜像内容签名并验签。签名说明受信身份签过这一份内容，功能是否正确仍需验收。
-4. **staging** 把版本登记到 STG，等待部署并核对结果。
+| 阶段 | 作业 | 处理逻辑 |
+|---|---|---|
+| `collect` | `collect` | 读取最新主干流水线，核对分支提交、六个成功且不可忽略失败的作业及 Runner 名单。比对原作业制品，复核 SonarQube 结果并独立复扫镜像。最新流水线未成功时不选择旧版本 |
+| `upload` | `receipt`、`publish` | 分别传递复核记录、上传镜像并回读摘要 |
+| `sign` | `sign` | 比对复核和上传记录，使用 Notation 签名并验签 |
+| `deploy` | `staging` | 生成 STG 快照，切换目标，完成运行验证后记录 `tested` |
 
-部门维护必检规则，供应商无权跳过。当前示例没有按单跳过扫描的按钮。如果额外接入内部或第三方安全平台，候选阶段会在上传前查指定报告，发布阶段会查与测试快照绑定的报告。工具由安全平台运行，控制器从部门指定的内网接口取结果。供应商不能在申请里自行填写“扫描通过”代替报告。
+[制品处理](../code/release-management/bridge/supply.py)保留内置检查。[额外安全检查](../code/release-management/bridge/security.py)按任务配置向部门 HTTPS 网关查询结果。`candidate` 在上传前查询，`release` 在生成生产计划时绑定 STG 快照并在执行时复核。网关、报告来源认证和扫描工具运行由内部安全平台或受托方实施。供应商申请不包含跳过检查的字段。
 
-### 第二步　告诉集群运行什么
+### PRD 审批与同步
 
-**GitOps** 把“某个服务应运行哪个包、用哪份配置”记到受保护的 Git 仓库，让每次变更都留下历史。
+1. `action=tick` 运行 `release` 作业。[Controller.propose](../code/release-management/bridge/controller.py) 获取已验证的 STG 记录，复核证据时效、生产基线及镜像一致性，写入候选快照并创建审批 MR。此时不切换生产目标。
+2. 后续 `tick` 在审批和时间条件满足后重新核对申请、审批记录、制品和基线，合并审批 MR，更新生产目标并发起同步。审批前后的核对要求见[生产发布操作规范](03-release.md)。
+3. [准入服务](../code/release-management/bridge/admission.py)校验受保护写入的执行身份、授权时间、申请、签名和资源内容。实际保护范围由[注册规则](https://github.com/1056604657/gitops/blob/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/tools/registration.py)决定。
+4. 控制器完成运行观察并记录 `completed`。业务复测与关闭 Issue 由项目人员执行。`action=notify` 仅处理通知。
 
-以 `go-api` 为例，[Kustomize](https://github.com/1056604657/gitops/tree/main/code/projects/project-a/go-api) 把共用设置、服务自己的设置和环境差异合并。STG 示例运行一个实例，PRD 运行两个。控制器写入确切镜像摘要，把合并后的完整清单保存为一份固定快照。
+## GitOps 目标与运行验证
 
-- `snapshots/` 可以保存多份清单。**多出一份候选快照不代表它已上线。**
-- `target.yaml` 指定这个服务、这个环境、这个集群应使用哪份快照。只修改公共模板，已生效的快照不随之变化。
-- [Argo CD](https://github.com/1056604657/gitops/tree/main/code/bootstrap/cloud-a) 读取目标，把目标清单同步到集群。STG 自动同步，PRD 等控制器下达明确指令。
+[Kustomize 输入](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/projects/project-a/go-api)包含公共组件、服务基础配置与环境差异。控制器将渲染结果固定在 `snapshots/`，`target.yaml` 指定快照及提交。[ApplicationSet](https://github.com/1056604657/gitops/blob/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/tools/bootstrap.py)只跟踪登记路径。单独修改公共组件不切换已部署目标。
 
-多个项目共用一份 GitOps 仓库。项目之间的业务网络保持隔离，STG 与 PRD 分别使用自己的云账号和集群。目录便于区分配置，真正的隔离还依赖 Git 写入权限、应用授权、集群权限和网络策略。
+[公共工作负载](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/components/workload)配置滚动更新，`maxSurge=1`、`maxUnavailable=0`。示例 STG 为一个副本，PRD 为两个副本。上线前须评估额外容量及新旧应用同时运行时的兼容性。
 
-### 第三步　逐步替换正在工作的实例
-
-集群收到三类配置。**ConfigMap** 保存非敏感运行参数，**Service** 提供稳定访问入口，**Deployment** 指定要运行的镜像、副本数和更新方式。每个运行中的应用实例在这里对应一个 **Pod**。
-
-生产示例原有两个旧实例。滚动更新时先额外启动一个新实例，检查它能接收请求后再替换旧实例，直到两个都换完。期间可能同时有新旧版本，因此接口和数据格式必须兼容。新实例迟迟不能就绪时，需要排查容量、配置和依赖，不能据此承诺绝对零中断。
-
-### 第四步　确认谁真正运行了哪个版本
-
-| 想知道什么 | 查哪两处 |
+| 核对对象 | 证据 |
 |---|---|
-| 代码改动是哪一次？ | 业务提交号 `evidence.sha` 与应用 `/version` 的返回值 |
-| 测试和生产用的是同一个包吗？ | 测试、生产的完整镜像地址和摘要，再核对实际 Pod 的镜像标识 |
-| 生产使用哪份部署清单？ | 生产快照的 Git 提交号 `target.revision` 与 Argo CD 同步记录。另用 `target.snapshot` 核对清单内容 |
+| 业务提交 | `evidence.sha` 与 `/version` 返回值 |
+| 镜像内容 | `evidence.digest`、`tested.image`、`target.image` 及实际 Pod 镜像标识 |
+| 部署目标 | `target.revision` 对应 GitOps 提交，`target.snapshot` 标识清单内容。环境间副本和命名空间不同，快照可不同 |
 
-提交号识别源代码。镜像摘要（Digest）识别实际打包内容。部署快照还含配置。同一份代码重新打包可能不同，同一个包也可以在两套环境使用不同配置。
-
-STG 通过技术检查后，供应商验证业务，才可提生产单。生产发版时控制器再次核对申请、审批、镜像、当前线上版本和目标清单，集群接受写入前还会检查该操作是否在授权范围内。技术检查持续通过后，仍需业务复测。
-
----
-
-**自测**　两套环境的镜像地址完全相同，但部署快照编号不同，可以继续评审吗？
-
-<details>
-<summary>查看判断依据</summary>
-
-可以继续评审。命名空间、副本数等合理差异会改变清单。请运维提供生产新旧清单差异，确认环境、配置和影响符合申请。如果变的是镜像摘要，停止本次放行。
-
-</details>
-
-[下一章　拿流水线 912 走一遍申请和审批 →](03-release.md)
+[Delivery.confirm 与 observe](https://github.com/1056604657/gitops/blob/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/tools/delivery.py)核对 Argo CD、Deployment、Pod 及 HTTPS 接口。部署验证要求 `/healthz` 和 `/version` 返回 HTTP 200，内容分别为 `ok` 和业务提交号。此项检查不覆盖业务功能。

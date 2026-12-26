@@ -1,24 +1,47 @@
-# 05　下载代码，在没有集群时演练
+# 05　版本基线与离线验证
 
-[首页](../README.md)　·　[上一章　异常处置](04-exceptions.md)　·　[下一章　内网搭建](06-setup.md)
+[首页](../README.md)　·　[异常处置](04-exceptions.md)　·　[内网搭建](06-setup.md)
 
-**这一步适合没有公司实验环境时练习。** 用本地临时目录模拟一次成功发版和一次失败恢复，观察部署文件、审批和 Git 历史的关系。无需提供公司凭据，命令不会连接公司环境。
+本章用于核对手册适用版本及本地验证范围。测试不连接公司 GitLab、CCR 或集群，无法验证现场授权及网络配置。
+
+## 代码基线校验
+
+适用于两仓完整 Git 检出，须在内网地址替换前执行。工作目录为两仓共同父目录。校验对象是各自 `code/` 的完整 Git 树，包含文件内容、路径和 Git 文件模式。仅修改文档不会改变该值。
+
+```bash
+set -eu
+check_baseline() {
+  repo=$1
+  expected=$2
+  actual=$(git -C "$repo" rev-parse HEAD:code)
+  changes=$(git -C "$repo" status --porcelain --untracked-files=all -- code/)
+  if [ "$actual" != "$expected" ] || [ -n "$changes" ]; then
+    echo "$repo 基线不一致，请先复核实现及对应章节" >&2
+    return 1
+  fi
+  git -C "$repo" log -1 --format='%H'
+}
+check_baseline cicd-1122 a56bd523feba3d1f60f9bedde2cd5f5d8745140e
+check_baseline gitops ff762268ecc54518d535547c2545a308a2473441
+```
+
+输出依次为 CI 和 GitOps 仓库提交号。Confluence 页面应登记两个提交号。若检查失败，先比较改动，再更新相应条款及验证记录。此命令只核对版本，无法证明文字含义正确。ZIP 不包含 Git 元数据，须在打包端完成校验。页面中的代码链接按下方基线版本复核。
 
 ## 下载配套版本
 
 [下载 CI 与示例 ZIP](https://github.com/1056604657/cicd-1122/archive/refs/heads/main.zip)　·　[下载 GitOps ZIP](https://github.com/1056604657/gitops/archive/refs/heads/main.zip)
 
-上方 ZIP 跟随主分支。复现 v0.12-lab 请核对[固定 CI 代码](https://github.com/1056604657/cicd-1122/tree/e7e8716d601d7e7debd96acc61a8712cf96f3e49/code)和[固定部署代码](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code)。通过获准渠道带入内网，保留隐藏文件和锁文件。真实配置、凭据与测试数据不得回传 GitHub。
+ZIP 内容随主分支更新。复现 v0.12-lab 请核对[固定 CI 代码](https://github.com/1056604657/cicd-1122/tree/e7e8716d601d7e7debd96acc61a8712cf96f3e49/code)和[固定部署代码](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code)。通过获准渠道带入内网，保留隐藏文件和锁文件。真实配置、凭据与测试数据不得回传 GitHub。
 
-| 想取用的内容 | 在哪一份代码里 |
+| 用途 | 源码位置 |
 |---|---|
-| 挑一个可运行的示例 | [demo-projects](../code/demo-projects/) 中每个子目录是一个独立服务，保留隐藏文件 |
+| 应用示例 | [demo-projects](../code/demo-projects/) 中每个子目录是一个独立服务，保留隐藏文件 |
 | 统一质量检查与镜像打包 | [ci-templates](../code/ci-templates/) 的 common.yml 和对应的语言配置 |
 | 查看申请、审批、签名和准入 | [release-management/bridge](../code/release-management/bridge/)，实际复制时取完整 release-management |
-| 查看部署差异 | [GitOps 服务目录](https://github.com/1056604657/gitops/tree/main/code/projects/project-a) 下的 base、stg 和 prd |
+| 查看部署差异 | [GitOps 服务目录](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/projects/project-a) 下的 base、stg 和 prd |
 | 准备内网地址，检查镜像和脚本 | [intranet](../code/intranet/) 与 [tools/intranet.py](../code/tools/intranet.py) |
 
-## 跑一遍本地检查
+## 本地回归测试
 
 解压为同级目录 `cicd-1122` 和 `gitops`。在 Linux 准备 Git 2.30+、Python 3.12、Kustomize 5.7.1、OpenSSL 3 和已核验的离线 wheel。每组命令从两仓共同父目录开始，除非另有说明。
 
@@ -36,7 +59,7 @@ sh cicd-1122/code/tools/check.sh gitops/code
 - 看到 `simulated recovery`，说明故障演练按模拟预案恢复。输出的 Git 记录可用于解释快照和目标如何变化。
 - 看到 `FAILED`、`ERROR` 或非零退出码，先停下检查首条报错。缺 wheel、命令不在 PATH、不能监听回环端口都需要处理。
 
-## 只看一次故障恢复
+## 单独执行恢复模拟
 
 ```bash
 python3 cicd-1122/code/release-management/rehearse.py gitops/code --service go-api --special --sql --failure
@@ -44,7 +67,7 @@ python3 cicd-1122/code/release-management/rehearse.py gitops/code --service go-a
 
 这是独立的[流程模拟程序](../code/release-management/rehearse.py)。签批、DBA 回执和故障由演练数据提供。它不能生成真实授权、执行 SQL 或替生产系统回滚。真实控制路径在 [bridge/controller.py](../code/release-management/bridge/controller.py)。
 
-## 对比两个环境
+## 环境差异验证
 
 ```bash
 cd gitops/code
@@ -52,10 +75,10 @@ kustomize build projects/project-a/go-api/stg/cluster-a-stg/overlay
 kustomize build projects/project-a/go-api/prd/cluster-a-prd/overlay
 ```
 
-对比命名空间、配置和副本数。STG 一份，PRD 两份。这里的镜像是占位符，禁止直接部署。需要校验资源格式时另用离线 kubeconform 和匹配集群版本的 schema，普通渲染不包含这一步。
+对比命名空间、配置和副本数。STG 一个副本，PRD 两个副本。这里的镜像是占位符，禁止直接部署。需要校验资源格式时另用离线 kubeconform 和匹配集群版本的 schema，普通渲染不包含这一步。
 
 观察输出中的 `metadata.namespace`、`replicas`、`image` 和环境变量。公共模板不需要复制两份，差异由两套 overlay 提供。上面的命令没有写入生产目标，也没有调用 Argo CD。
 
-**下一步的条件**　上述演练只能验证本机代码逻辑。只有公司批准了隔离试点，并准备好内网依赖、专用测试身份和独立演练集群后，才开始真实系统联调。
+**内网联调条件**　本地演练仅验证代码逻辑。只有公司批准了隔离试点，并准备好内网依赖、专用测试身份和独立演练集群后，才开始真实系统联调。
 
-[下一章　从内网软件源开始搭建 →](06-setup.md)
+[从内网软件源开始搭建](06-setup.md)
