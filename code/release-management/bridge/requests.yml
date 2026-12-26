@@ -1,0 +1,20 @@
+# The requests project contains data only. No deployment credentials here.
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - when: never
+validate:
+  tags: [lab-regression]
+  script:
+    - |
+      python3 - <<'PY'
+      import json
+      from pathlib import Path
+      files = list(Path("requests").glob("*.json"))
+      if not files:
+          raise ValueError("empty")
+      for file in files:
+          data = json.loads(file.read_text())
+          if file.stem != data["id"] or data["request"]["scope"] != "application-only":
+              raise ValueError(file.name)
+      PY

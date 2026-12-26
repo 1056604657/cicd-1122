@@ -1,0 +1,88 @@
+# Separate private control project. One fixed service per runner registration.
+spec:
+  inputs:
+    action:
+      options: [stage, tick, notify]
+      default: tick
+---
+variables:
+  LAB_ACTION: "$[[ inputs.action ]]"
+workflow:
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web")'
+    - when: never
+stages: [collect, upload, sign, deploy]
+default:
+  interruptible: false
+.stage-only:
+  rules:
+    - if: '$LAB_ACTION == "stage"'
+collect:
+  extends: .stage-only
+  stage: collect
+  tags: [pilot-quarantine]
+  script:
+    - python3 bridge/controller.py collect --config /etc/delivery/service.json
+  artifacts:
+    access: maintainer
+    paths: [quarantine/, receipt.json]
+    expire_in: 1 hour
+receipt:
+  extends: .stage-only
+  stage: upload
+  tags: [pilot-quarantine]
+  dependencies: [collect]
+  script:
+    - test -s receipt.json
+  artifacts:
+    access: maintainer
+    paths: [receipt.json]
+    expire_in: 1 hour
+publish:
+  extends: .stage-only
+  stage: upload
+  tags: [pilot-upload]
+  dependencies: [collect]
+  script:
+    - python3 bridge/controller.py publish --config /etc/delivery/service.json
+  artifacts:
+    access: maintainer
+    paths: [uploaded.json]
+    expire_in: 1 hour
+sign:
+  extends: .stage-only
+  stage: sign
+  tags: [pilot-sign]
+  dependencies: [publish, receipt]
+  script:
+    - python3 bridge/controller.py sign --config /etc/delivery/service.json
+  artifacts:
+    access: maintainer
+    paths: [signed.json]
+    expire_in: 1 hour
+staging:
+  extends: .stage-only
+  stage: deploy
+  resource_group: pilot-writer
+  dependencies: [sign]
+  tags: [pilot-controller]
+  script:
+    - python3 bridge/controller.py stage --config /etc/delivery/service.json --tools /opt/delivery/tools --state /var/lib/delivery
+release:
+  stage: deploy
+  rules:
+    - if: '$LAB_ACTION == "tick"'
+  tags: [pilot-controller]
+  resource_group: pilot-writer
+  dependencies: []
+  script:
+    - python3 bridge/controller.py tick --config /etc/delivery/service.json --tools /opt/delivery/tools --state /var/lib/delivery
+notify:
+  stage: deploy
+  rules:
+    - if: '$LAB_ACTION == "notify"'
+  tags: [pilot-controller]
+  resource_group: pilot-writer
+  dependencies: []
+  script:
+    - python3 bridge/controller.py notify --config /etc/delivery/service.json --state /var/lib/delivery

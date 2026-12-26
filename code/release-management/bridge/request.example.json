@@ -1,0 +1,11 @@
+{
+  "scope": "application-only",
+  "pipeline": 912,
+  "kind": "Normal Release",
+  "purpose": "新增配送说明",
+  "impact": "仅订单接口，滚动更新，无数据库或中间件操作",
+  "start": "2030-07-18T12:00:00Z",
+  "last_start": "2030-07-18T12:30:00Z",
+  "acceptance": "STG 验收记录 QA-42，关键用例通过",
+  "urgency": ""
+}
