@@ -1,4 +1,4 @@
-"""One worker per service, isolated project-a pilot only. No simulated evidence."""
+"""One isolated controller per registered service. No simulated evidence."""
 
 import argparse
 import json
@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 
 import supply
-from approval import Review, fingerprint, intent, utc
-from http_api import GitLab, check
+from approval import InvalidRequest, Review, fingerprint, intent, utc
+from http_api import GitLab, check, load_json
 from journal import Journal
 
 
@@ -41,12 +41,21 @@ class Controller:
             all(meta[key] == value for key, value in origin.items()), "pipeline changed"
         )
         supply.sonar(self.c, meta["analysis"], meta["sha"])
+        supply.verify_controls(self.c, meta)
         return supply.verify(self.c, meta)
 
     def stage(self, meta):
         rid = self.candidate(meta)
-        phase, _ = self.j.get(rid)
+        phase, saved = self.j.get(rid)
         if phase == "tested":
+            check(
+                saved["policy"] == fingerprint(self.c)
+                and all(
+                    saved["meta"][k] == meta[k]
+                    for k in ("project", "pipeline", "jobs", "sha", "archive", "digest")
+                ),
+                "tested candidate changed, run a new pipeline",
+            )
             return
         check(phase == "new", "STG already attempted, reconcile first")
 
@@ -71,6 +80,7 @@ class Controller:
             self.d.push(record, previous, guard)
         self.d.observe(record, meta["sha"])
         guard()
+        record["verified_at"] = int(time.time())
         self.j.put(rid, "tested", data)
 
     def live_request(self, request):
@@ -81,12 +91,11 @@ class Controller:
 
     def propose(self, rid, iid):
         request = intent(self.c, self.app, iid)
-        check(time.time() <= utc(request["last_start"]), "late request")
+        if time.time() > utc(request["last_start"]):
+            raise InvalidRequest("late request")
         phase, candidate = self.j.get(self.prefix + "ci-" + str(request["pipeline"]))
-        check(
-            phase == "tested" and candidate["policy"] == fingerprint(self.c),
-            "STG not verified",
-        )
+        if phase != "tested" or candidate["policy"] != fingerprint(self.c):
+            raise InvalidRequest("STG not verified, resubmit after verification")
         meta = candidate["meta"]
         image = self.qualify(meta)
         check(
@@ -107,15 +116,27 @@ class Controller:
             "request": request,
             "evidence": meta,
             "tested": candidate["record"],
+            "security": supply.release_controls(self.c, meta, candidate["record"]),
             "baseline": baseline,
             "target": record,
             "rendered": self.d.manifest(record).decode().splitlines(),
             "observe_seconds": self.c["observe_seconds"],
             "notice": "Isolated lab. Approval authorizes scheduled execution. No SQL or migrations.",
         }
+
+        supply.evidence_window(
+            self.c, meta, plan["security"], utc(request["last_start"])
+        )
+
+        def ready():
+            self.live_request(request)
+            self.j.guard()
+            check(time.time() <= utc(request["last_start"]), "late request")
+
+        ready()
         self.j.put(rid, "preparing", {"plan": plan})
-        self.d.push(record, previous, self.j.guard, bind=False)
-        self.live_request(request)
+        self.d.push(record, previous, ready, bind=False)
+        ready()
         ref = self.review.open(plan)
         self.j.put(rid, "approval", {"plan": plan, "mr": ref})
 
@@ -126,6 +147,18 @@ class Controller:
         record = plan["target"]
         previous = pin(plan["baseline"]) if plan["baseline"] else None
         check(plan["policy"] == fingerprint(self.c), "policy changed")
+        check(
+            rid == plan["id"] == self.prefix + "issue-" + str(request["iid"])
+            and meta["project"] == self.c["source_id"]
+            and request["pipeline"] == meta["pipeline"]
+            and record["image"] == plan["tested"]["image"]
+            and self.j.get(self.candidate(meta))
+            == (
+                "tested",
+                dict(meta=meta, record=plan["tested"], policy=plan["policy"]),
+            ),
+            "tested evidence changed",
+        )
         self.live_request(request)
         check(time.time() <= utc(request["last_start"]), "expired")
         pm = self.review.approved(ref, plan)
@@ -135,8 +168,13 @@ class Controller:
 
         def guard(merged=True):
             check(self.qualify(meta) == record["image"], "digest mismatch")
-            self.live_request(request)
             check(self.review.approved(ref, plan, merged) == pm, "approval changed")
+            check(
+                supply.release_controls(self.c, meta, plan["tested"])
+                == plan["security"],
+                "security evidence changed",
+            )
+            self.live_request(request)
             self.j.guard()
             check(
                 utc(request["start"]) <= time.time() <= utc(request["last_start"]),
@@ -172,6 +210,7 @@ class Controller:
             self.j.put(rid, "observing", data)
             self.d.observe(record, meta["sha"])
             self.d.admission_ready()
+            self.j.guard()
         self.j.put(rid, "completed", data)
 
     def reconcile(self, iid):
@@ -182,9 +221,11 @@ class Controller:
         check(phase in ("syncing", "observing"), "not an uncertain sync")
         plan = data["plan"]
         check(
-            plan["policy"] == fingerprint(self.c)
+            "admit_from" in data
+            and plan["id"] == rid
+            and plan["policy"] == fingerprint(self.c)
             and data["mr"]["plan"] == fingerprint(plan),
-            "changed plan",
+            "no authorized sync or changed plan",
         )
         record = plan["target"]
         check(self.d.pointer("prd") == pin(record), "target drift")
@@ -202,7 +243,8 @@ class Controller:
         self.j.guard()
         # A previous operation with an uncertain result blocks all new PRD actions.
         pending = self.j.db.execute(
-            "SELECT id,phase FROM releases WHERE id GLOB ? AND phase NOT IN ('completed','cancelled') ORDER BY rowid LIMIT 1",
+            "SELECT id,phase FROM releases WHERE id GLOB ? AND phase NOT IN "
+            "('completed','cancelled','rejected') ORDER BY rowid LIMIT 1",
             (self.prefix + "issue-*",),
         ).fetchone()
         if pending:
@@ -216,16 +258,30 @@ class Controller:
                 return
             self.execute(rid, data)
             return
-        issues = self.app(
-            "/issues?state=opened&labels=release&order_by=created_at&sort=asc&per_page=100"
-        )
-        for item in issues:
-            if item["author"]["id"] not in self.c["supplier_ids"]:
-                continue
-            rid = self.prefix + "issue-" + str(item["iid"])
-            if self.j.get(rid)[0] == "new":
-                self.propose(rid, item["iid"])
+        # Closed, malformed or already completed tickets must not indefinitely
+        # hide newer submissions. Bound the polling cost per controller tick.
+        for page in range(1, 21):
+            issues = self.app(
+                "/issues?scope=all&state=opened&labels=release&order_by=created_at"
+                f"&sort=asc&per_page=100&page={page}"
+            )
+            for item in issues:
+                if item["author"]["id"] not in self.c["supplier_ids"]:
+                    continue
+                rid = self.prefix + "issue-" + str(item["iid"])
+                if self.j.get(rid)[0] == "new":
+                    try:
+                        self.propose(rid, item["iid"])
+                    except InvalidRequest:
+                        # Never discard an operation that might already have
+                        # written a remote snapshot or opened a review.
+                        if self.j.get(rid)[0] == "new":
+                            self.j.put(rid, "rejected", {"issue": item["iid"]})
+                        raise
+                    return
+            if len(issues) < 100:
                 return
+        raise ValueError("too many open requests, review and close old issues")
 
 
 def main():
@@ -239,20 +295,19 @@ def main():
     parser.add_argument("--tools", type=Path)
     parser.add_argument("--issue", type=int)
     args = parser.parse_args()
-    c = json.loads(args.config.read_text())
-    check(
-        c["enabled"] is True and c["policy_revision"] != "replace-before-lab",
-        "pilot disabled",
-    )
-    check(
-        set(c["supplier_ids"]).isdisjoint(c["pm_ids"])
-        and c["bot_id"] not in c["pm_ids"],
-        "roles",
-    )
-    check(
-        0 < c["observe_seconds"] <= 240 and c["max_age_seconds"] > 0, "invalid limits"
-    )
-    supply.repository(c)
+    c = load_json(args.config.read_text())
+    supply.validate_config(c)
+    # Runner registration and identity are scoped to one protected control project.
+    # Read-only local reconciliation is the sole entry point outside GitLab CI.
+    if args.action != "reconcile":
+        check(
+            os.environ.get("CI_PROJECT_ID") == str(c["control_id"])
+            and os.environ.get("CI_SERVER_URL") == c["gitlab"]
+            and os.environ.get("CI_COMMIT_BRANCH") == "main"
+            and os.environ.get("CI_COMMIT_REF_PROTECTED") == "true"
+            and os.environ.get("CI_PIPELINE_SOURCE") in ("schedule", "web"),
+            "untrusted control project or ref",
+        )
     os.umask(0o077)
     if args.action == "collect":
         supply.collect(c, Path.cwd() / "quarantine")
@@ -265,8 +320,8 @@ def main():
     if args.action == "sign":
         meta = supply.sign(
             c,
-            json.loads(Path("receipt.json").read_text()),
-            json.loads(Path("uploaded.json").read_text()),
+            load_json(Path("receipt.json").read_text()),
+            load_json(Path("uploaded.json").read_text()),
         )
         with Path("signed.json").open("x") as f:
             json.dump(meta, f)
@@ -290,7 +345,7 @@ def main():
             )
             controller = Controller(c, journal, gitops, app, review)
             if args.action == "stage":
-                controller.stage(json.loads(Path("signed.json").read_text()))
+                controller.stage(load_json(Path("signed.json").read_text()))
             elif args.action == "reconcile":
                 controller.reconcile(args.issue)
             else:

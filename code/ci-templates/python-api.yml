@@ -2,6 +2,13 @@ include:
 - local: /common.yml
 verify:
   extends: .verify
+  before_script:
+    - |
+      set -eu
+      test -f verify.sh && test ! -L verify.sh || exit 1
+      sha256sum -c - <<'PINNED'
+      ce4d3b531649fe281397c3da5fd1447baf54bfbd9ede6b03c00cbdbe0ed9829d  verify.sh
+      PINNED
   image: ccr.example.invalid/platform/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
   artifacts:
     paths:
@@ -12,16 +19,22 @@ verify:
       junit: junit.xml
 quality:
   extends: .quality
-  variables:
-    COVERAGE_ARGS: -Dsonar.python.coverage.reportPaths=coverage.xml
+  before_script:
+    - set -- -Dsonar.python.coverage.reportPaths=coverage.xml
 
 package:
   extends: .package
   before_script:
     - |
       set -eu
-      test ! -L Dockerfile && test ! -L Dockerfile.dockerignore || exit 1
+      test -f Dockerfile && test ! -L Dockerfile || exit 1
+      test -f Dockerfile.dockerignore && test ! -L Dockerfile.dockerignore || exit 1
       sha256sum -c - <<'PINNED'
-      ad56242e1803c490107a1df908da7878331ce0be4965cadf75b5661105d75cbe  Dockerfile
+      070462e6cc7bdd5ee158c44819daf99be702695743a6a5c82e7b21702f066f6b  Dockerfile
       fd455b5dfa960bddc150f67f9f84ac2fe5f14688f7f470e4c74e55d3f3b57c6a  Dockerfile.dockerignore
       PINNED
+      test -d image && test ! -L image || exit 1
+      # Compare the delivered input against a fresh checkout, after supplier tests.
+      test -f requirements.txt && test ! -L requirements.txt || exit 1
+      test -f image/requirements.txt && test ! -L image/requirements.txt || exit 1
+      cmp requirements.txt image/requirements.txt

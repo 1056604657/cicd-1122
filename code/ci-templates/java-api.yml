@@ -2,6 +2,15 @@ include:
 - local: /common.yml
 verify:
   extends: .verify
+  before_script:
+    - |
+      set -eu
+      test -f verify.sh && test ! -L verify.sh || exit 1
+      test -f ci-settings.xml && test ! -L ci-settings.xml || exit 1
+      sha256sum -c - <<'PINNED'
+      daee3c87ea4fd7cbc6727a7c6153c658628897047382d0528efcd9c2fc62d627  verify.sh
+      0d779830a143ae95a1191dba44a2ba032a704947d22305eef6e91ff37254de9a  ci-settings.xml
+      PINNED
   image: ccr.example.invalid/platform/maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320
   artifacts:
     paths:
@@ -13,16 +22,17 @@ verify:
       junit: target/surefire-reports/TEST-*.xml
 quality:
   extends: .quality
-  variables:
-    COVERAGE_ARGS: -Dsonar.java.binaries=target/classes -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+  before_script:
+    - set -- -Dsonar.java.binaries=target/classes -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
 
 package:
   extends: .package
   before_script:
     - |
       set -eu
-      test ! -L Dockerfile && test ! -L Dockerfile.dockerignore || exit 1
+      test -f Dockerfile && test ! -L Dockerfile || exit 1
+      test -f Dockerfile.dockerignore && test ! -L Dockerfile.dockerignore || exit 1
       sha256sum -c - <<'PINNED'
-      40ba2ab65ab21af64bab772f4be05f9b6d905577d305f464f2d254418ae347dc  Dockerfile
+      120281169ad3dad7ee1ded343408a85b92cd1106b65417d706bc45c4f517f167  Dockerfile
       7925e206addeccbfc39ab0841ae07b16cfa44e1589b5290e4c70d2f18a67239f  Dockerfile.dockerignore
       PINNED

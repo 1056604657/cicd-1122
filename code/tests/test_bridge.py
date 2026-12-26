@@ -73,7 +73,14 @@ class SourceGate(unittest.TestCase):
 
     def test_journal_survives_restart(self):
         with tempfile.TemporaryDirectory() as work:
-            config = {"service": "go-api", "notifications": True}
+            config = {
+                "project": "project-a",
+                "service": "go-api",
+                "notifications": True,
+                "source_id": 101,
+                "requests_id": 102,
+                "gitlab": "https://gitlab.example.invalid",
+            }
             first = Journal(work, config)
             first.put("test", "syncing", {"pm": 1})
             first.close()

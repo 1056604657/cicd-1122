@@ -6,6 +6,8 @@ spec:
       default: tick
 ---
 variables:
+  GIT_STRATEGY: clone
+  GIT_SUBMODULE_STRATEGY: none
   LAB_ACTION: "$[[ inputs.action ]]"
 workflow:
   rules:
@@ -14,9 +16,13 @@ workflow:
 stages: [collect, upload, sign, deploy]
 default:
   interruptible: false
+  retry: 0
 .stage-only:
   rules:
     - if: '$LAB_ACTION == "stage"'
+# 内置 Trivy 和 SonarQube 必须通过。可在受控 service.json 中增加内网安全任务。
+# candidate 在这里查询，release 在下方 release 作业提单、合并及同步前复查。
+# 接口见 security.py。只接受部门网关的结果，不在控制机运行供应商脚本。
 collect:
   extends: .stage-only
   stage: collect

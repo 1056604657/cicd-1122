@@ -16,7 +16,7 @@ from pathlib import Path
 
 import supply
 from approval import Review, fingerprint, intent, utc
-from http_api import GitLab, check
+from http_api import GitLab, check, load_json
 from objects import compare
 
 API = "admission.k8s.io/v1"
@@ -43,7 +43,7 @@ def active(root, service):
             "SELECT id,document FROM releases WHERE phase IN ('syncing','observing')"
         ).fetchall()
         rid, raw = row
-        data = json.loads(raw)
+        data = load_json(raw)
         plan = data["plan"]
         number = plan["request"]["pipeline"]
         tested = db.execute(
@@ -52,7 +52,7 @@ def active(root, service):
         ).fetchone()
         check(
             tested
-            and json.loads(tested[0])
+            and load_json(tested[0])
             == dict(
                 meta=plan["evidence"], record=plan["tested"], policy=plan["policy"]
             ),
@@ -113,11 +113,20 @@ def decide(c, root, info, source, requests):
         target["environment"] == "prd"
         and plan["tested"]["environment"] == "stg"
         and target["service"] == plan["tested"]["service"] == service
-        and target["path"]
-        == f"projects/project-a/{service}/prd/cluster-a-prd/snapshots/{target['snapshot']}",
+        and all(
+            re.fullmatch("[0-9a-f]{64}", record["snapshot"])
+            and record["path"]
+            == f"projects/{c['project']}/{service}/{env}/{c['clusters'][env]}/snapshots/{record['snapshot']}"
+            for env, record in (("prd", target), ("stg", plan["tested"]))
+        ),
         "target binding",
     )
-    compare(info, plan)
+    compare(info, plan, c)
+    supply.verify_controls(c, meta)
+    check(
+        supply.release_controls(c, meta, plan["tested"]) == plan["security"],
+        "release security evidence changed",
+    )
     check(
         target["image"] == plan["tested"]["image"] == supply.verify(c, meta),
         "unsigned or replaced image",
@@ -181,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
                 check(time.monotonic() - start < 18, "deadline")
                 return rid
 
-            result = review(json.loads(self.rfile.read(length)), authorize)
+            result = review(load_json(self.rfile.read(length)), authorize)
             payload = json.dumps(result).encode()
         except Exception:
             self.send_error(400)
@@ -225,15 +234,10 @@ def serve():
     p.add_argument("--listen", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8443)
     args = p.parse_args()
-    c = json.loads(args.config.read_text())
+    c = load_json(args.config.read_text())
+    supply.validate_config(c)
     check(
-        c["enabled"] is True and c["policy_revision"] != "replace-before-lab",
-        "disabled",
-    )
-    check(
-        set(c["supplier_ids"]).isdisjoint(c["pm_ids"])
-        and c["bot_id"] not in c["pm_ids"],
-        "roles",
+        args.listen in ("127.0.0.1", "localhost"), "use the authenticated local gateway"
     )
     source = GitLab(c["gitlab"], c["source_id"], "SOURCE_READ")
     requests = GitLab(c["gitlab"], c["requests_id"], "REQUESTS_READ")

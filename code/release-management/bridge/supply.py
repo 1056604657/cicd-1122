@@ -1,6 +1,8 @@
 """Collect on the quarantine runner. Import/sign on the isolated registry runner."""
 
+from datetime import datetime
 import hashlib
+import os
 import json
 import re
 import subprocess
@@ -9,36 +11,131 @@ import tempfile
 import time
 from pathlib import Path
 
-from http_api import GitLab, check, sonar
+from http_api import GitLab, check, load_json, sonar
+from approval import fingerprint
+from security import assess
+from settings import repository as repository, validate_config as validate_config
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from handoff import FILES, inspect
 
-REQUIRED = {
-    "verify",
-    "source-security",
-    "quality",
-    "package",
-    "image-security",
-    "candidate",
+STAGES = {
+    "verify": "verify",
+    "source-security": "verify",
+    "quality": "quality",
+    "package": "package",
+    "image-security": "inspect",
+    "candidate": "candidate",
 }
+REQUIRED = set(STAGES)
 
 
 def run(*args, timeout=240):
     return subprocess.check_output(args, timeout=timeout, text=True).strip()
 
 
-def repository(c):
+def verify_controls(c, meta):
+    check(meta["policy"] == fingerprint(c), "configuration changed since scan")
+    check_db_age(c, meta["db_updated"])
+    check(assess(c, meta) == meta["security"], "candidate evidence changed")
+
+
+def release_controls(c, meta, tested):
+    return assess(c, meta, tested)
+
+
+def evidence_window(c, meta, release, deadline):
     check(
-        re.fullmatch(r"[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z][a-z0-9-]*", c["registry"]),
-        "registry",
+        deadline <= meta["db_updated"] + c["security"]["db_max_age_seconds"],
+        "database expires during requested window",
     )
+    for task in c["security"]["tasks"]:
+        reports = meta["security"] if task["phase"] == "candidate" else release
+        proof = reports[task["name"]]
+        check(
+            deadline
+            < min(proof["expires_at"], proof["finished_at"] + task["max_age_seconds"]),
+            "security report expires during requested window",
+        )
+
+
+def check_db_age(c, updated):
     check(
-        c["service"]
-        in ("java-api", "node-api", "python-api", "go-api", "frontend-web"),
-        "demo only",
+        type(updated) is int
+        and 0 <= time.time() - updated <= c["security"]["db_max_age_seconds"],
+        "vulnerability database stale",
     )
-    return c["registry"] + "/" + c["service"]
+
+
+def rescan(c, archive):
+    # Isolated empty cache. Trivy may only fetch its approved internal OCI databases.
+    # Force explicit configs and never print findings (some contain secrets) to CI.
+    with tempfile.TemporaryDirectory() as temp:
+        return scan_with_cache(c, archive, Path(temp))
+
+
+def scan_with_cache(c, archive, cache, *, offline=False):
+    # offline=True is for local regression using preloaded, age-checked database files.
+    config = cache / "empty.yaml"
+    config.write_text("{}\n")
+    args = [
+        "trivy",
+        "image",
+        "--cache-dir",
+        str(cache),
+        "--config",
+        str(config),
+        "--secret-config",
+        str(config),
+        "--offline-scan",
+        "--disable-telemetry",
+        "--skip-version-check",
+        "--skip-check-update",
+        "--skip-vex-repo-update",
+        "--db-repository",
+        "ccr.example.invalid/platform/trivy-db:2",
+        "--java-db-repository",
+        "ccr.example.invalid/platform/trivy-java-db:1",
+        "--scanners",
+        "vuln,secret",
+        "--image-config-scanners",
+        "secret",
+        "--ignorefile",
+        "/dev/null",
+        "--severity",
+        "CRITICAL,HIGH",
+        "--exit-code",
+        "1",
+        "--format",
+        "json",
+        "--output",
+        str(cache / "rescan.json"),
+        "--input",
+        str(archive),
+    ]
+    if offline:
+        args += ["--skip-db-update", "--skip-java-db-update"]
+    check(
+        not any(k.startswith("TRIVY_") for k in os.environ),
+        "use the scoped registry credential helper instead of scanner overrides",
+    )
+    run(*args, timeout=900)
+    report = load_json((cache / "rescan.json").read_bytes())
+    check(
+        report["SchemaVersion"] == 2
+        and report["ArtifactType"] == "container_image"
+        and report["Results"],
+        "independent scan unavailable",
+    )
+    # UpdatedAt is upstream publication time, not the internal mirror download time.
+    info = load_json((cache / "db/metadata.json").read_bytes())
+    timestamp = datetime.fromisoformat(info["UpdatedAt"])
+    check(
+        info["Version"] == 2 and timestamp.tzinfo is not None, "Trivy database metadata"
+    )
+    updated = int(timestamp.timestamp())
+    check_db_age(c, updated)
+    return updated
 
 
 def source(c, api, number):
@@ -46,6 +143,7 @@ def source(c, api, number):
     project = api("")
     check(
         project["id"] == c["source_id"]
+        and project["default_branch"] == "main"
         and project["ci_config_path"] == c["ci_config_path"],
         "untrusted CI entry",
     )
@@ -65,11 +163,18 @@ def source(c, api, number):
     check(
         len(jobs) == len(REQUIRED) and {j["name"] for j in jobs} == REQUIRED, "job set"
     )
+    check(len(set(j["id"] for j in jobs)) == len(jobs), "duplicate job id")
     for job in jobs:
         check(
-            job["status"] == "success"
+            type(job["id"]) is int
+            and job["id"] > 0
+            and job["tag"] is False
+            and job["ref"] == "main"
+            and job["stage"] == STAGES[job["name"]]
+            and job["status"] == "success"
             and job["allow_failure"] is False
             and job["pipeline"]["id"] == number
+            and job["pipeline"]["project_id"] == c["source_id"]
             and job["commit"]["id"] == sha,
             "job provenance",
         )
@@ -128,35 +233,17 @@ def collect(c, folder):
                     "artifact mismatch",
                 )
     sonar(c, proof["analysis"], meta["sha"])
-    run(
-        "trivy",
-        "image",
-        "--offline-scan",
-        "--disable-telemetry",
-        "--skip-version-check",
-        "--skip-check-update",
-        "--db-repository",
-        "ccr.example.invalid/platform/trivy-db:2",
-        "--java-db-repository",
-        "ccr.example.invalid/platform/trivy-java-db:1",
-        "--scanners",
-        "vuln,secret",
-        "--severity",
-        "CRITICAL,HIGH",
-        "--ignorefile",
-        "/dev/null",
-        "--exit-code",
-        "1",
-        "--input",
-        str(folder / "bundle.tar"),
-        timeout=900,
-    )
+    updated = rescan(c, folder / "bundle.tar")
     meta.update(
+        policy=fingerprint(c),
+        db_updated=updated,
+        evidence=proof["reports"],
         archive=proof["archive_sha256"],
         analysis=proof["analysis"],
         checked=int(time.time()),
     )
     meta["digest"] = image_check(meta, folder / "bundle.tar")
+    meta["security"] = assess(c, meta)
     Path("receipt.json").write_text(json.dumps(meta))
     (folder / "receipt.json").write_text(json.dumps(meta))
 
@@ -190,7 +277,7 @@ def strict_policy(c):
         and "*" not in identity,
         "pinned signer required",
     )
-    policy = json.loads(run("notation", "policy", "show"))
+    policy = load_json(run("notation", "policy", "show"))
     (rule,) = policy["trustPolicies"]
     check(
         policy["version"] == "1.0"
@@ -223,9 +310,10 @@ def verify(c, meta):
 
 
 def publish(c, folder):
-    meta = json.loads((folder / "receipt.json").read_text())
+    meta = load_json((folder / "receipt.json").read_text())
     check(
         meta["project"] == c["source_id"]
+        and meta["policy"] == fingerprint(c)
         and 0 <= time.time() - meta["checked"] <= 3600,
         "stale handoff",
     )
@@ -245,6 +333,8 @@ def publish(c, folder):
 
 def sign(c, meta, uploaded):
     check(meta == uploaded and meta["project"] == c["source_id"], "untrusted upload")
+    check(meta["policy"] == fingerprint(c), "signing policy changed")
+    check_db_age(c, meta["db_updated"])
     check(0 <= time.time() - meta["checked"] <= 3600, "expired handoff")
     check(re.fullmatch("sha256:[a-f0-9]{64}", meta["digest"]), "digest")
     repo = repository(c)
@@ -253,6 +343,15 @@ def sign(c, meta, uploaded):
         run("crane", "digest", repo + ":candidate-" + str(meta["pipeline"]))
         == meta["digest"],
         "tag changed",
+    )
+    config = load_json(run("crane", "config", image))
+    check(
+        config.get("os") == "linux"
+        and config.get("architecture") == "amd64"
+        and config["config"].get("User") == "10001:10001"
+        and config["config"]["Labels"].get("org.opencontainers.image.revision")
+        == meta["sha"],
+        "unexpected platform, runtime user or revision",
     )
     strict_policy(c)
     run("notation", "sign", "--key", c["signing_key"], image)

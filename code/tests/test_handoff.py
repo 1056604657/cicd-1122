@@ -22,7 +22,7 @@ class Handoff(unittest.TestCase):
             "projectKey=lab-1\nceTaskId=id\n"
         )
         (self.root / "sbom.cdx.json").write_text(
-            '{"bomFormat":"CycloneDX","components":[{}]}'
+            '{"bomFormat":"CycloneDX","components":[{"type":"library","name":"test"}]}'
         )
         self.report([])
 
@@ -30,7 +30,13 @@ class Handoff(unittest.TestCase):
         for name in ["source.json", "scan.json"]:
             (self.root / name).write_text(
                 json.dumps(
-                    {"SchemaVersion": 2, "Results": [{"Vulnerabilities": findings}]}
+                    {
+                        "SchemaVersion": 2,
+                        "ArtifactType": "filesystem"
+                        if name == "source.json"
+                        else "container_image",
+                        "Results": [{"Target": "demo", "Vulnerabilities": findings}],
+                    }
                 )
             )
         (self.root / "evidence.sha256").write_text(
@@ -57,3 +63,21 @@ class Handoff(unittest.TestCase):
 
     def test_wrong_pipeline(self):
         self.assertRaises(Denied, inspect, self.root, "1", "3", "b" * 40)
+
+    def test_ambiguous_sonar_report(self):
+        (self.root / ".scannerwork/report-task.txt").write_text(
+            "projectKey=lab-1\nceTaskId=first\nceTaskId=second\n"
+        )
+        self.report([])
+        self.assertRaises(Denied, self.check)
+
+    def test_report_digests_and_validation(self):
+        self.assertEqual(set(self.check()["reports"]), FILES - {"bundle.tar"})
+        for finding in ({"Severity": "high"}, {"Severity": "CRITICAL"}, {}):
+            self.report([finding])
+            self.assertRaises(Denied, self.check)
+        (self.root / "sbom.cdx.json").write_text(
+            '{"bomFormat":"CycloneDX","components":[{}]}'
+        )
+        self.report([])
+        self.assertRaises(Denied, self.check)

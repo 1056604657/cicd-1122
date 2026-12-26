@@ -12,6 +12,22 @@ def check(ok, reason):
         raise ValueError(reason)
 
 
+def load_json(payload):
+    """One interpretation only for policy, approvals and signed handoffs."""
+
+    def distinct(pairs):
+        result = {}
+        for key, value in pairs:
+            check(key not in result, "duplicate JSON field")
+            result[key] = value
+        return result
+
+    def invalid(_):
+        raise ValueError("non-finite JSON number")
+
+    return json.loads(payload, object_pairs_hook=distinct, parse_constant=invalid)
+
+
 class Strict(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -20,14 +36,20 @@ class Strict(urllib.request.HTTPRedirectHandler):
 def call(url, headers, method="GET", body=None, output=None, limit=32 * 1024**2):
     u = urllib.parse.urlsplit(url)
     check(
-        u.scheme == "https" and u.hostname and not u.username and not u.password,
+        u.scheme == "https"
+        and u.hostname
+        and u.username is None
+        and u.password is None
+        and not u.fragment,
         "https endpoint",
     )
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(
         url, data, {"Content-Type": "application/json", **headers}, method=method
     )
-    with urllib.request.build_opener(Strict).open(req, timeout=60) as resp:
+    # Never route credential-bearing requests through inherited proxy settings.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Strict)
+    with opener.open(req, timeout=60) as resp:
         check(200 <= resp.status < 300, "http status")
         if output is not None:
             with output.open("xb") as f:
@@ -38,7 +60,7 @@ def call(url, headers, method="GET", body=None, output=None, limit=32 * 1024**2)
             return
         raw = resp.read(limit + 1)
         check(len(raw) <= limit, "oversize response")
-        return json.loads(raw) if raw and headers else None
+        return load_json(raw) if raw and headers else None
 
 
 class GitLab:
@@ -46,6 +68,7 @@ class GitLab:
         check(type(project) is int and project > 0, "project")
         self.base = f"{base}/api/v4/projects/{project}"
         self.token = os.environ[secret]
+        check(self.token.strip(), "missing API credential")
 
     def __call__(self, path, method="GET", body=None, **options):
         return call(
@@ -80,7 +103,8 @@ def sonar(c, task, sha):
     check(
         result["status"] == "OK"
         and result["conditions"]
-        and not result.get("ignoredConditions", False),
+        and all(condition["status"] == "OK" for condition in result["conditions"])
+        and result.get("ignoredConditions", False) is False,
         "quality gate",
     )
 

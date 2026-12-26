@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 from gate import require
+from bridge.http_api import load_json
 
 FILES = {
     "bundle.tar",
@@ -50,27 +51,58 @@ def inspect(folder, project, pipeline, source):
             )
         sums[name] = digest
     require(sums.keys() == FILES, "missing artifact")
-    for report in ("scan.json", "source.json"):
-        data = json.loads(checked(report).read_text())
-        require(data.get("SchemaVersion") == 2 and data.get("Results"), "empty report")
+    for report, kind in (
+        ("scan.json", "container_image"),
+        ("source.json", "filesystem"),
+    ):
+        data = load_json(checked(report).read_bytes())
+        require(
+            data.get("SchemaVersion") == 2
+            and data.get("ArtifactType") == kind
+            and isinstance(data.get("Results"), list)
+            and data["Results"],
+            "invalid scan report",
+        )
         for item in data["Results"]:
-            for key in ["Secrets", "Vulnerabilities"]:
-                for finding in item.get(key, []):
+            require(
+                isinstance(item, dict)
+                and isinstance(item.get("Target"), str)
+                and item["Target"].strip()
+                and not item.get("MisconfSummary", {}).get("Failures"),
+                "invalid scan target",
+            )
+            for key in ("Secrets", "Vulnerabilities"):
+                findings = item.get(key, [])
+                require(isinstance(findings, list), "invalid findings")
+                for finding in findings:
                     require(
-                        finding["Severity"] not in ("CRITICAL", "HIGH"),
-                        "blocking finding",
+                        finding.get("Severity") in ("LOW", "MEDIUM", "UNKNOWN"),
+                        "blocking or malformed finding",
                     )
-    sbom = json.loads(checked("sbom.cdx.json").read_text())
-    require(sbom["bomFormat"] == "CycloneDX" and sbom["components"], "empty SBOM")
-    meta = dict(
-        line.split("=", 1)
-        for line in checked(".scannerwork/report-task.txt").read_text().splitlines()
+    sbom = load_json(checked("sbom.cdx.json").read_bytes())
+    require(
+        sbom.get("bomFormat") == "CycloneDX"
+        and isinstance(sbom.get("components"), list)
+        and sbom["components"]
+        and all(
+            isinstance(x, dict) and x.get("type") and x.get("name")
+            for x in sbom["components"]
+        ),
+        "invalid SBOM",
     )
+    meta = {}
+    for line in checked(".scannerwork/report-task.txt").read_text().splitlines():
+        key, value = line.split("=", 1)
+        require(key and key not in meta, "ambiguous analysis identity")
+        meta[key] = value
     require(
         meta["projectKey"] == "lab-" + project and meta["ceTaskId"], "analysis identity"
     )
     return {
         "archive_sha256": sums["bundle.tar"],
+        "reports": {
+            name: value for name, value in sums.items() if name != "bundle.tar"
+        },
         "analysis": meta["ceTaskId"],
         "status": "consistent_only",
     }

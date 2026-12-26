@@ -4,6 +4,7 @@ import base64
 import copy
 import datetime
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -23,6 +24,7 @@ import approval
 import controller
 import objects
 import supply
+import security
 from delivery import Delivery
 from journal import Journal
 from target import git
@@ -54,7 +56,10 @@ class Fake:
                 id=i + 1,
                 status="success",
                 allow_failure=False,
-                pipeline={"id": 912},
+                pipeline={"id": 912, "project_id": 101},
+                stage=supply.STAGES[name],
+                tag=False,
+                ref="main",
                 commit={"id": self.sha},
                 runner={"id": 202 if name == "quality" else 201},
             )
@@ -65,7 +70,8 @@ class Fake:
         if path == "":
             return dict(
                 id=101,
-                ci_config_path="go-api.yml@delivery-lab/platform/ci-templates:lab-v0.11",
+                default_branch="main",
+                ci_config_path="go-api.yml@delivery-lab/platform/ci-templates:lab-v0.12",
             )
         if path == "/pipelines/912":
             return dict(
@@ -97,7 +103,11 @@ class Fake:
 
     def requests(self, path, method="GET", body=None):
         if path == "/repository/branches/main":
-            return dict(protected=True, commit={"id": self.base})
+            return dict(
+                protected=True, commit={"id": "d" * 40 if self.merged else self.base}
+            )
+        if path == "/repository/commits/" + "d" * 40:
+            return dict(id="d" * 40, parent_ids=[self.base, self.mrsha])
         if path == "/repository/commits":
             (self.action,) = body["actions"]
             self.branch = body["branch"]
@@ -106,13 +116,20 @@ class Fake:
             return {"iid": 88}
         if path == "/merge_requests/88":
             return dict(
+                iid=88,
+                merge_commit_sha="d" * 40 if self.merged else None,
                 state="merged" if self.merged else "opened",
                 author={"id": 103},
                 sha=self.mrsha,
                 source_project_id=102,
                 target_project_id=102,
                 source_branch=self.branch,
-                head_pipeline={"sha": self.mrsha, "status": "success"},
+                head_pipeline={
+                    "project_id": 102,
+                    "source": "merge_request_event",
+                    "sha": self.mrsha,
+                    "status": "success",
+                },
                 target_branch="main",
                 merge_user={"id": 103},
             )
@@ -144,7 +161,9 @@ class Fake:
         return self(path, method, body)
 
 
-class Flow(unittest.TestCase):
+class Fixture:
+    integrated = False
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -169,6 +188,12 @@ class Flow(unittest.TestCase):
         self.on_sync = None
         self.c["gitops"] = str(self.remote)
         self.fake = Fake()
+        if self.integrated:
+            self.c["security"] = json.loads(
+                (BRIDGE / "security.example.json").read_text()
+            )
+            self.enterContext(patch.dict(os.environ, SECURITY_READ="fixture"))
+            self.enterContext(patch.object(security, "call", self.get_report))
         self.pm = approval.Review(self.c, self.fake.requests)
         self.j = Journal(self.root, self.c)
         self.addCleanup(self.j.close)
@@ -176,6 +201,9 @@ class Flow(unittest.TestCase):
         self.meta = dict(
             supply.source(self.c, self.fake, 912),
             checked=int(time.time()),
+            db_updated=int(time.time()),
+            policy=approval.fingerprint(self.c),
+            security={},
             analysis="ce12",
             digest="sha256:" + "a" * 64,
             archive="f" * 64,
@@ -185,7 +213,13 @@ class Flow(unittest.TestCase):
         self.fail_sync = False
         self.enterContext(patch.object(supply, "sonar", lambda *a: None))
         self.enterContext(patch.object(supply, "verify", self.verify))
+        if self.integrated:
+            self.reports = {"candidate": self.make_report(None)}
+            self.meta["security"] = security.assess(self.c, self.meta)
         self.tick(stage=True)
+        if self.integrated:
+            tested = self.j.get("go-api-ci-912")[1]["record"]
+            self.reports["release"] = self.make_report(tested)
 
     def verify(self, c, meta):
         if not self.sig:
@@ -225,6 +259,82 @@ class Flow(unittest.TestCase):
     def files(self):
         return git(self.remote, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
 
+
+class ExternalChecks(Fixture, unittest.TestCase):
+    integrated = True
+
+    def make_report(self, tested):
+        task = self.c["security"]["tasks"][int(tested is not None)]
+        return dict(
+            schema="security/v1",
+            task=task["name"],
+            provider=task["provider"],
+            phase=task["phase"],
+            verdict="pass",
+            subject=security.subject(self.c, self.meta, tested),
+            report_id="approved-23",
+            report_sha256="1" * 64,
+            finished_at=int(time.time()),
+            expires_at=int(time.time()) + 3600,
+        )
+
+    def get_report(self, url, headers, **kwargs):
+        return self.reports[url.split("/")[-3]]
+
+    def test_release_evidence_checked_before_merge(self):
+        self.tick()
+        self.fake.voter = 401
+        self.reports["release"]["report_sha256"] = "2" * 64
+        self.assertRaisesRegex(ValueError, "security evidence changed", self.tick)
+        self.assertFalse(self.fake.merged)
+        self.assertEqual(self.syncs, 0)
+
+    def test_missing_candidate_report(self):
+        self.reports["candidate"]["verdict"] = "pending"
+        self.assertRaises(ValueError, self.tick)
+        self.assertEqual(self.j.get(self.issue)[0], "new")
+        self.assertFalse(
+            any("/prd/" in f and f.endswith("target.yaml") for f in self.files())
+        )
+
+    def test_evidence_rechecked_at_admission(self):
+        self.tick()
+        self.fake.voter = 402
+
+        def admission_checks(data):
+            plan = data["plan"]
+            obj = next(
+                o
+                for o in yaml.safe_load_all("\n".join(plan["rendered"]))
+                if o["kind"] == "Deployment"
+            )
+            info = dict(
+                userInfo={"username": self.c["argo_prd_user"]},
+                operation="CREATE",
+                kind=dict(group="apps", version="v1", kind="Deployment"),
+                resource=dict(group="apps", version="v1", resource="deployments"),
+                object=obj,
+                namespace=obj["metadata"]["namespace"],
+                name=obj["metadata"]["name"],
+            )
+
+            def decide():
+                return admission.decide(
+                    self.c, self.root, info, self.fake, self.fake.requests
+                )
+
+            self.assertEqual(decide(), plan["id"])
+            for phase in self.reports:
+                with patch.dict(self.reports[phase], verdict="revoked"):
+                    self.assertRaises(ValueError, decide)
+            self.assertEqual(decide(), plan["id"])
+
+        self.on_sync = admission_checks
+        self.tick()
+        self.assertEqual(self.j.get(self.issue)[0], "completed")
+
+
+class Flow(Fixture, unittest.TestCase):
     def test_single_approval(self):
         self.tick()
         self.tick()

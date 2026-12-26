@@ -4,10 +4,10 @@ import base64
 import hashlib
 import json
 import re
-from datetime import datetime
+from datetime import UTC, date, datetime
 from urllib.parse import quote
 
-from http_api import check
+from http_api import check, load_json
 
 
 def encode(data):
@@ -19,14 +19,25 @@ def fingerprint(data):
 
 
 def utc(value):
-    check(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value), "UTC timestamp")
+    check(
+        isinstance(value, str)
+        and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value, re.ASCII),
+        "UTC timestamp",
+    )
     return int(datetime.fromisoformat(value).timestamp())
 
 
 def member(api, uid):
+    check(type(uid) is int and uid > 0, "invalid user")
     user = api(f"/members/all/{uid}")
+    expiry = user.get("expires_at")
     check(
-        user["id"] == uid and user["state"] == "active" and user["access_level"] >= 30,
+        user["id"] == uid
+        and user["state"] == "active"
+        and user.get("membership_state", "active") == "active"
+        and user.get("bot", False) is False
+        and (expiry is None or date.fromisoformat(expiry) > datetime.now(UTC).date())
+        and user["access_level"] >= 30,
         "membership",
     )
 
@@ -44,10 +55,23 @@ def intent(c, api, iid):
         "request withdrawn or unauthorized",
     )
     member(api, author)
-    check(len(raw["description"]) < 4096, "issue size")
-    form = json.loads(raw["description"])
+    try:
+        return form_for(raw)
+    except (ValueError, TypeError, OverflowError, RecursionError, OSError) as exc:
+        raise InvalidRequest("invalid release form") from exc
+
+
+class InvalidRequest(ValueError):
+    """Invalid supplier input is terminal. Transient API errors never are."""
+
+
+def form_for(raw):
+    description = raw["description"]
+    check(isinstance(description, str) and len(description) < 4096, "issue size")
+    form = load_json(description)
     check(
-        set(form)
+        isinstance(form, dict)
+        and set(form)
         == {
             "pipeline",
             "kind",
@@ -76,8 +100,10 @@ def intent(c, api, iid):
         )
         if field != "urgency" or form["kind"] == "Special Release":
             check(value.strip(), "empty field")
-    check(utc(form["start"]) <= utc(form["last_start"]), "window")
-    return dict(form, author=author, iid=iid, updated=raw["updated_at"])
+    check(utc(form["start"]) < utc(form["last_start"]), "window")
+    return dict(
+        form, author=raw["author"]["id"], iid=raw["iid"], updated=raw["updated_at"]
+    )
 
 
 class Review:
@@ -128,11 +154,23 @@ class Review:
 
     def approved(self, ref, plan, merged=False):
         api = self.api
-        check(fingerprint(plan) == ref["plan"], "plan changed")
+        rid = self.c["service"] + "-issue-" + str(plan["request"]["iid"])
+        check(
+            fingerprint(plan) == ref["plan"]
+            and plan["id"] == rid
+            and ref["branch"] == "release/" + rid
+            and ref["path"] == f"requests/{rid}.json"
+            and type(ref["iid"]) is int
+            and ref["iid"] > 0
+            and re.fullmatch("[a-f0-9]{40}", ref["sha"])
+            and re.fullmatch("[a-f0-9]{40}", ref["base"]),
+            "plan or reference changed",
+        )
         url = "/merge_requests/" + str(ref["iid"])
         mr = api(url)
         check(
-            mr["state"] == ("merged" if merged else "opened")
+            mr["iid"] == ref["iid"]
+            and mr["state"] == ("merged" if merged else "opened")
             and mr["author"]["id"] == self.c["bot_id"]
             and mr["sha"] == ref["sha"]
             and mr["source_project_id"]
@@ -141,6 +179,7 @@ class Review:
             and mr["source_branch"] == ref["branch"]
             and mr["target_branch"] == "main"
             and not mr.get("draft")
+            and not mr.get("merge_when_pipeline_succeeds")
             and not mr.get("squash"),
             "MR identity or revision changed",
         )
@@ -151,48 +190,83 @@ class Review:
             and versions[0]["base_commit_sha"] == ref["base"],
             "MR history changed",
         )
+        branch = api("/repository/branches/main")
+        check(branch["protected"] is True, "unprotected target")
+        current = branch["commit"]["id"]
         if not merged:
-            check(
-                api("/repository/branches/main")["commit"]["id"] == ref["base"],
-                "target advanced",
-            )
+            check(current == ref["base"], "target advanced")
             diff = api(url + "/diffs")
             check(
                 len(diff) == 1
-                and diff[0]["new_file"]
+                and diff[0]["new_file"] is True
+                and not diff[0].get("collapsed")
+                and not diff[0].get("too_large")
                 and diff[0]["new_path"] == ref["path"],
                 "MR scope",
             )
+            self.file_matches(ref, plan, ref["sha"])
         else:
             check(
                 (mr.get("merge_user") or mr["merged_by"])["id"] == self.c["bot_id"],
                 "unexpected merger",
             )
-            result = api(
-                "/repository/files/" + quote(ref["path"], safe="") + "?ref=main"
-            )
+            # Merge API's sha argument pins only the source. Also bind the
+            # actual destination parent in case main moved during the merge.
+            merge_sha = mr["merge_commit_sha"]
+            check(re.fullmatch("[a-f0-9]{40}", merge_sha), "merge SHA")
+            commit = api("/repository/commits/" + merge_sha)
             check(
-                base64.b64decode(result["content"]).decode() == encode(plan),
-                "merged file changed",
+                commit["id"] == merge_sha
+                and commit["parent_ids"] == [ref["base"], ref["sha"]],
+                "unexpected merge ancestry",
             )
-        if not merged:
-            pipeline = mr.get("head_pipeline")
-            if not pipeline or pipeline["status"] != "success":
-                return None
-            check(pipeline["sha"] == ref["sha"], "request pipeline revision")
+            self.file_matches(ref, plan, merge_sha)
+            if current != merge_sha:
+                self.file_matches(ref, plan, "main")
+        pipeline = mr.get("head_pipeline")
+        if not pipeline or pipeline["status"] != "success":
+            check(not merged, "request checks no longer passing")
+            return None
+        check(
+            pipeline["sha"] == ref["sha"]
+            and pipeline["project_id"] == self.c["requests_id"]
+            and pipeline["source"] == "merge_request_event",
+            "request pipeline identity",
+        )
         rules = api(url + "/approval_state")
-        check(not rules["approval_rules_overwritten"], "modified approval rules")
+        check(rules["approval_rules_overwritten"] is False, "modified approval rules")
         (rule,) = [r for r in rules["rules"] if r["name"] == self.c["rule"]]
-        check(rule["approvals_required"] == 1, "approval rule")
+        check(
+            type(rule["approvals_required"]) is int
+            and rule["approvals_required"] == 1
+            and rule.get("rule_type", "regular") == "regular",
+            "approval rule",
+        )
         if not rule["approved"] and not merged:
             return None
         check(rule["approved"] is True, "approval absent")
-        eligible = set(self.c["pm_ids"]) - {plan["request"]["author"], self.c["bot_id"]}
+        eligible = set(self.c["pm_ids"]) - set(self.c["supplier_ids"])
+        eligible -= {plan["request"]["author"], self.c["bot_id"]}
+        if "eligible_approvers" in rule:
+            eligible.intersection_update(u["id"] for u in rule["eligible_approvers"])
         voters = {u["id"] for u in rule["approved_by"]} & eligible
         check(voters, "no authorized PM")
         pm = min(voters)
         member(api, pm)
         return pm
+
+    def file_matches(self, ref, plan, revision):
+        result = self.api(
+            "/repository/files/" + quote(ref["path"], safe="") + "?ref=" + revision
+        )
+        check(
+            result.get("encoding", "base64") == "base64"
+            and result.get("file_path", ref["path"]) == ref["path"]
+            and result.get("execute_filemode", False) is False
+            and base64.b64decode("".join(result["content"].split()), validate=True)
+            == encode(plan).encode(),
+            "release file changed",
+        )
 
     def merge(self, ref):
         result = self.api(

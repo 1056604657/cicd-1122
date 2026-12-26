@@ -9,7 +9,6 @@ import re
 import yaml
 from http_api import check
 
-NS = "project-a-prd"
 KINDS = {
     "Deployment": ("apps", "deployments"),
     "Service": ("", "services"),
@@ -66,7 +65,7 @@ def service(spec, old):
         default(spec, "ipFamilies", [family])
 
 
-def clean(obj, info, app):
+def clean(obj, info, app, namespace):
     meta = obj["metadata"]
     for key in (
         "uid",
@@ -86,7 +85,7 @@ def clean(obj, info, app):
     default(
         annotations,
         "argocd.argoproj.io/tracking-id",
-        f"{app}:{g}/{obj['kind']}:{NS}/{meta['name']}",
+        f"{app}:{g}/{obj['kind']}:{namespace}/{meta['name']}",
     )
     # Client-side apply stores the previous input here. Never use it for admission.
     annotations.pop("kubectl.kubernetes.io/last-applied-configuration", None)
@@ -101,10 +100,11 @@ def clean(obj, info, app):
         service(obj["spec"], info.get("oldObject"))
 
 
-def compare(info, plan):
+def compare(info, plan, c):
+    namespace = c["namespaces"]["prd"]
     target = plan["target"]
     check(
-        info["namespace"] == NS
+        info["namespace"] == namespace
         and info["operation"] in ("CREATE", "UPDATE")
         and not info.get("subResource"),
         "operation",
@@ -124,7 +124,7 @@ def compare(info, plan):
         old = info["oldObject"]
         check(
             old["metadata"]["name"] == info["name"]
-            and old["metadata"]["namespace"] == NS
+            and old["metadata"]["namespace"] == namespace
             and old["kind"] == kind,
             "old object",
         )
@@ -135,13 +135,13 @@ def compare(info, plan):
     check(
         len(resources) == 3
         and docs.keys() == KINDS.keys()
-        and all(d["metadata"]["namespace"] == NS for d in resources),
+        and all(d["metadata"]["namespace"] == namespace for d in resources),
         "resource set",
     )
-    app = NS + "-" + target["service"]
+    app = c["project"] + "-prd-" + c["service"]
     expected = docs[kind]
-    actual_image = clean(obj, info, app)
-    clean(expected, info, app)
+    actual_image = clean(obj, info, app, namespace)
+    clean(expected, info, app, namespace)
     if kind == "Deployment":
         check(actual_image == target["image"], "workload image")
     # Comparing serialized JSON avoids treating false == 0 or true == 1.

@@ -8,9 +8,15 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 APPS = ("frontend-web", "go-api", "java-api", "node-api", "python-api")
 SITE = json.loads((ROOT / "intranet/site.example.json").read_text())
+# Templates are owned by the platform. The generator updates pins only after
+# verifying the original reviewed scripts and applying deterministic site rewrites.
+PINNED = ("verify.sh", "Dockerfile", "Dockerfile.dockerignore")
+EXTRA_PINS = {"frontend-web": ("nginx.conf",), "java-api": ("ci-settings.xml",)}
 
 
 def require(ok, message):
@@ -27,7 +33,17 @@ def validate_site(site):
             re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z0-9-]+(:[0-9]{1,5})?", host),
             "use DNS or IPv4",
         )
-        require(not host.split(":")[0].endswith(".invalid"), "replace example hosts")
+        name, _, port = host.partition(":")
+        require(not name.endswith(".invalid"), "replace example hosts")
+        require(
+            len(name) <= 253
+            and all(
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+                for part in name.split(".")
+            )
+            and (not port or 1 <= int(port) <= 65535),
+            "host or port",
+        )
     for key in SITE.keys() - {"hosts"}:
         value = site[key]
         uri = ("https://" if key == "images" else "") + value
@@ -39,7 +55,10 @@ def validate_site(site):
             and re.fullmatch(r"https://[a-z0-9.:-]+/[a-zA-Z0-9._/-]+", uri),
             key + " not allowlisted",
         )
-        require(not set(u.path.split("/")) & {"..", "."}, "ambiguous path")
+        require(
+            "//" not in u.path and not set(u.path.split("/")) & {"..", "."},
+            "ambiguous path",
+        )
         require(value.endswith("/") == SITE[key].endswith("/"), key + " trailing slash")
         if key == "images":
             require(re.fullmatch(r"/[a-z0-9][a-z0-9._-]*", u.path), "one CCR namespace")
@@ -64,16 +83,22 @@ def check(root, site):
     files = root / "ci-templates"
     seen = set()
     for p in files.glob("*.yml"):
-        for image in re.findall(r"^\s+(?:name|image): (\S+)", p.read_text(), re.M):
+        for job in yaml.safe_load(p.read_text()).values():
+            if not isinstance(job, dict) or "image" not in job:
+                continue
+            image = job["image"]
+            if isinstance(image, dict):
+                image = image["name"]
             require(image in refs, "unknown job image " + image)
             seen.add(image)
     for service in APPS:
         folder = root / "demo-projects" / service
         recipe = folder / "Dockerfile"
         pin = (files / (service + ".yml")).read_text()
-        for filename in ("Dockerfile", "Dockerfile.dockerignore"):
+        for filename in PINNED + EXTRA_PINS.get(service, ()):
             require(
-                digest(folder / filename) + "  " + filename + "\n" in pin,
+                not (folder / filename).is_symlink()
+                and pin.count(digest(folder / filename) + "  " + filename + "\n") == 1,
                 service + " changed " + filename,
             )
         image = recipe.read_text().splitlines()[0].removeprefix("FROM ")
@@ -84,12 +109,22 @@ def check(root, site):
             seen.add(image)
         lock = folder / "package-lock.json"
         if lock.exists():
-            for name, pkg in json.loads(lock.read_text())["packages"].items():
+            data = json.loads(lock.read_text())
+            require(
+                data.get("lockfileVersion") == 3 and "" in data["packages"], "npm v3"
+            )
+            for name, pkg in data["packages"].items():
                 if not name:
                     continue
+                url = pkg.get("resolved", "")
                 require(
-                    pkg.get("resolved", "").startswith(site["npm"])
-                    and pkg.get("integrity"),
+                    url.startswith(site["npm"])
+                    and re.fullmatch(r"[a-zA-Z0-9@_./+-]+", url[len(site["npm"]) :])
+                    and not set(urlsplit(url).path.split("/")) & {"..", "."}
+                    and not pkg.get("link")
+                    and re.fullmatch(
+                        r"sha512-[A-Za-z0-9+/]{86}==", pkg.get("integrity", "")
+                    ),
                     "npm " + name,
                 )
     require(seen == refs, "inventory mismatch")
@@ -173,13 +208,14 @@ def render(source, site, destination):
                 dst.write_text(text)
         for service in APPS:
             path = out / "ci-templates" / (service + ".yml")
-            src = source / "demo-projects" / service / "Dockerfile"
-            dst = out / "demo-projects" / service / "Dockerfile"
-            path.write_text(
-                path.read_text().replace(
-                    digest(src) + "  Dockerfile", digest(dst) + "  Dockerfile"
+            text = path.read_text()
+            for name in PINNED + EXTRA_PINS.get(service, ()):
+                src = source / "demo-projects" / service / name
+                dst = out / "demo-projects" / service / name
+                text = text.replace(
+                    digest(src) + "  " + name, digest(dst) + "  " + name
                 )
-            )
+            path.write_text(text)
         check(out, site)
         out.rename(dest)
 

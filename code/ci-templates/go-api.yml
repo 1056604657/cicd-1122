@@ -2,6 +2,13 @@ include:
 - local: /common.yml
 verify:
   extends: .verify
+  before_script:
+    - |
+      set -eu
+      test -f verify.sh && test ! -L verify.sh || exit 1
+      sha256sum -c - <<'PINNED'
+      4b36ddccd08a66739d63a744655e32405d4ac1db043fe2160319f5ec0eeb8626  verify.sh
+      PINNED
   image: ccr.example.invalid/platform/golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
   artifacts:
     paths:
@@ -9,16 +16,17 @@ verify:
     - coverage.out
 quality:
   extends: .quality
-  variables:
-    COVERAGE_ARGS: -Dsonar.go.coverage.reportPaths=coverage.out
+  before_script:
+    - set -- -Dsonar.go.coverage.reportPaths=coverage.out
 
 package:
   extends: .package
   before_script:
     - |
       set -eu
-      test ! -L Dockerfile && test ! -L Dockerfile.dockerignore || exit 1
+      test -f Dockerfile && test ! -L Dockerfile || exit 1
+      test -f Dockerfile.dockerignore && test ! -L Dockerfile.dockerignore || exit 1
       sha256sum -c - <<'PINNED'
-      49996e09109f42a81d4b1eef7275bea4823900862b1000a00eaa66164b9ebaf8  Dockerfile
+      2d0778357da88d93121369859c4554004e55456eafa945ed4651fcec45735a6b  Dockerfile
       f2dd26401664d46496219c6b4936060d0a1d7a3b7903c106ac4599ef16c85d3b  Dockerfile.dockerignore
       PINNED

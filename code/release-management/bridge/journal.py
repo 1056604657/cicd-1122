@@ -2,12 +2,19 @@
 
 import fcntl
 import json
+import os
 import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from http_api import check, teams
+from http_api import check, load_json, teams
+
+
+def scope(c):
+    """A state directory belongs to exactly one service and GitLab origin."""
+    keys = ("gitlab", "project", "service", "source_id", "requests_id")
+    return json.dumps({k: c[k] for k in keys}, sort_keys=True)
 
 
 class Journal:
@@ -17,26 +24,63 @@ class Journal:
         self.notify = c["notifications"]
         check(
             self.root.is_dir()
-            and not self.root.is_symlink()
+            and self.root.resolve() == self.root.absolute()
+            and self.root.stat().st_uid == os.geteuid()
             and self.root.stat().st_mode & 0o077 == 0,
             "private state directory required",
         )
+        for name in ("writer.lock", "admission.lock", "delivery.db"):
+            path = self.root / name
+            check(
+                not os.path.lexists(path)
+                or (
+                    not path.is_symlink()
+                    and path.is_file()
+                    and path.stat().st_nlink == 1
+                ),
+                "unsafe state file",
+            )
         self.lock = (self.root / "writer.lock").open("a")
-        fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        self.db = sqlite3.connect(self.root / "delivery.db")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.db = sqlite3.connect(self.root / "delivery.db")
+            self.bind(scope(c))
+        except Exception:
+            self.close()
+            raise
+
+    def bind(self, identity):
         self.db.executescript("""
+          PRAGMA trusted_schema=OFF;
+          PRAGMA synchronous=FULL;
           CREATE TABLE IF NOT EXISTS releases(id TEXT PRIMARY KEY,phase TEXT,document TEXT);
           CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,stamp INTEGER,id TEXT,phase TEXT,document TEXT,sent INTEGER);
+          CREATE TABLE IF NOT EXISTS owner(id INTEGER PRIMARY KEY CHECK(id=1),identity TEXT NOT NULL);
         """)
+        with self.db:
+            current = self.db.execute(
+                "SELECT identity FROM owner WHERE id=1"
+            ).fetchone()
+            if current:
+                check(current == (identity,), "wrong service state directory")
+                return
+            # Never silently reassign pre-scope evidence to a new project.
+            check(
+                not self.db.execute("SELECT 1 FROM releases LIMIT 1").fetchone()
+                and not self.db.execute("SELECT 1 FROM events LIMIT 1").fetchone(),
+                "legacy state requires operator review",
+            )
+            self.db.execute("INSERT INTO owner VALUES(1,?)", (identity,))
 
     def close(self):
-        self.db.close()
+        if hasattr(self, "db"):
+            self.db.close()
         self.lock.close()
 
     def guard(self):
         check(
-            not (self.root / "STOP").exists()
-            and not (self.root / ("STOP-" + self.service)).exists(),
+            not os.path.lexists(self.root / "STOP")
+            and not os.path.lexists(self.root / ("STOP-" + self.service)),
             "frozen",
         )
 
@@ -51,7 +95,7 @@ class Journal:
         row = self.db.execute(
             "SELECT phase,document FROM releases WHERE id=?", (rid,)
         ).fetchone()
-        return (row[0], json.loads(row[1])) if row else ("new", {})
+        return (row[0], load_json(row[1])) if row else ("new", {})
 
     def put(self, rid, phase, data):
         doc = json.dumps(data, ensure_ascii=False, sort_keys=True)

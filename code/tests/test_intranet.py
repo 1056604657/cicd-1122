@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,17 +30,37 @@ class Intranet(unittest.TestCase):
             template = yaml.safe_load(
                 (self.out / "ci-templates" / (app + ".yml")).read_text()
             )
-            script = template["package"]["before_script"][0]
-            cmd = ["sh", "-ec", script]
-            subprocess.run(cmd, cwd=path, capture_output=True, check=True)
-            for name in ("Dockerfile", "Dockerfile.dockerignore"):
-                file = path / name
-                old = file.read_text()
-                file.write_text(old + "\n# tamper\n")
-                self.assertNotEqual(
-                    subprocess.run(cmd, cwd=path, capture_output=True).returncode, 0
-                )
-                file.write_text(old)
+            # Simulate the package job on a clean checkout with the upstream image/ artifact.
+            copies = {
+                "frontend-web": ("nginx.conf",),
+                "node-api": ("package.json", "package-lock.json"),
+                "python-api": ("requirements.txt",),
+            }.get(app, ())
+            (path / "image").mkdir()
+            for filename in copies:
+                shutil.copyfile(path / filename, path / "image" / filename)
+            for job, files in (
+                ("verify", ("verify.sh",) + net.EXTRA_PINS.get(app, ())),
+                (
+                    "package",
+                    ("Dockerfile", "Dockerfile.dockerignore")
+                    + tuple("image/" + name for name in copies),
+                ),
+            ):
+                cmd = ["sh", "-ec", template[job]["before_script"][0]]
+                subprocess.run(cmd, cwd=path, capture_output=True, check=True)
+                for name in files:
+                    with self.subTest(app=app, job=job, file=name):
+                        file = path / name
+                        old = file.read_bytes()
+                        file.write_bytes(old + b"\n# tamper\n")
+                        self.assertNotEqual(
+                            subprocess.run(
+                                cmd, check=False, cwd=path, capture_output=True
+                            ).returncode,
+                            0,
+                        )
+                        file.write_bytes(old)
         with self.assertRaises(ValueError):
             net.render(net.ROOT, self.site, self.out)
 
@@ -49,6 +70,10 @@ class Intranet(unittest.TestCase):
             dict(self.site, go="https://outside.test/go"),
             dict(self.site, npm="http://repo.lab.test/npm/"),
             dict(self.site, images="user@ccr.lab.test/library"),
+            dict(self.site, hosts=["ccr.lab.test", "repo..lab.test"]),
+            dict(self.site, hosts=["ccr.lab.test", "repo.lab.test:65536"]),
+            dict(self.site, go="https://repo.lab.test/repo//go"),
+            dict(self.site, go="https://repo.lab.test/repo/../go"),
         ]:
             with self.assertRaises(ValueError):
                 net.render(net.ROOT, site, self.out)
@@ -78,3 +103,27 @@ class Intranet(unittest.TestCase):
             text = (src / app / "Dockerfile").read_text()
             self.assertIn("USER 10001:10001\n", text)
             self.assertEqual(text.count("FROM "), 1)
+
+    def test_locked_package_integrity(self):
+        net.render(net.ROOT, self.site, self.out)
+        path = self.out / "demo-projects/frontend-web/package-lock.json"
+        data = json.loads(path.read_text())
+        pkg = next(v for k, v in data["packages"].items() if k)
+        original = pkg.copy()
+        for changes in (
+            {"integrity": "missing"},
+            {"link": True},
+            {"resolved": self.site["npm"] + "../foreign.tgz"},
+        ):
+            pkg.clear()
+            pkg.update(original, **changes)
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "npm"):
+                net.check(self.out, self.site)
+
+    def test_verify_script_must_be_reviewed_before_rewrite(self):
+        net.render(net.ROOT, self.site, self.out)
+        script = self.out / "demo-projects/python-api/verify.sh"
+        script.write_text("exit 0")
+        with self.assertRaisesRegex(ValueError, "changed verify.sh"):
+            net.check(self.out, self.site)

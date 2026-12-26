@@ -1,0 +1,9 @@
+{
+  "mode": "integrated",
+  "gateway": "https://security.example.invalid",
+  "db_max_age_seconds": 172800,
+  "tasks": [
+    {"name": "code-review", "phase": "candidate", "provider": "internal-sast", "max_age_seconds": 86400},
+    {"name": "application-test", "phase": "release", "provider": "approved-partner", "max_age_seconds": 86400}
+  ]
+}

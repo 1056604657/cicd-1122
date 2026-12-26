@@ -2,6 +2,13 @@ include:
 - local: /common.yml
 verify:
   extends: .verify
+  before_script:
+    - |
+      set -eu
+      test -f verify.sh && test ! -L verify.sh || exit 1
+      sha256sum -c - <<'PINNED'
+      c28c2b46a00c304a5035dc1722398c09172862357f191a46b6fee0006e09e304  verify.sh
+      PINNED
   image: ccr.example.invalid/platform/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
   artifacts:
     paths:
@@ -9,16 +16,25 @@ verify:
     - coverage/lcov.info
 quality:
   extends: .quality
-  variables:
-    COVERAGE_ARGS: -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+  before_script:
+    - set -- -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
 
 package:
   extends: .package
   before_script:
     - |
       set -eu
-      test ! -L Dockerfile && test ! -L Dockerfile.dockerignore || exit 1
+      test -f Dockerfile && test ! -L Dockerfile || exit 1
+      test -f Dockerfile.dockerignore && test ! -L Dockerfile.dockerignore || exit 1
       sha256sum -c - <<'PINNED'
-      1b8085774ef45ca0f8885588a3157f5290b22b91fd84b91d80966725afb1ec65  Dockerfile
+      05e89ed394a0f603c9caf568b23c7f1c656cefd20ec60b5fe8e7cec8659cc450  Dockerfile
       d72548a2c5bbbab8fdb9fa3cfc7e851558b7e8412757f1c7667ba71091a1b6ac  Dockerfile.dockerignore
       PINNED
+      test -d image && test ! -L image || exit 1
+      # Compare the delivered input against a fresh checkout, after supplier tests.
+      test -f package-lock.json && test ! -L package-lock.json || exit 1
+      test -f image/package-lock.json && test ! -L image/package-lock.json || exit 1
+      cmp package-lock.json image/package-lock.json
+      test -f package.json && test ! -L package.json || exit 1
+      test -f image/package.json && test ! -L image/package.json || exit 1
+      cmp package.json image/package.json
