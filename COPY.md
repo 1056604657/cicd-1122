@@ -54,7 +54,7 @@ python3 bridge/controller.py reconcile --issue 7 --config /etc/delivery/service.
 <details>
 <summary><strong>本地运行检查，对比测试和生产清单</strong></summary>
 
-上方 ZIP 跟随主分支。复现 v0.11-lab 请核对[固定 CI 代码](https://github.com/1056604657/cicd-1122/tree/c91caf425ab5ccf4edf6588f35de43c7fd605039/code)和[固定部署代码](https://github.com/1056604657/gitops/tree/957919639bd2004a384b69cb0c76705c40453260/code)。通过获准渠道带入内网，保留隐藏文件和锁文件。真实配置、凭据与测试数据不得回传 GitHub。
+上方 ZIP 跟随主分支。复现 v0.12-lab 请核对[固定 CI 代码](https://github.com/1056604657/cicd-1122/tree/e7e8716d601d7e7debd96acc61a8712cf96f3e49/code)和[固定部署代码](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code)。通过获准渠道带入内网，保留隐藏文件和锁文件。真实配置、凭据与测试数据不得回传 GitHub。
 
 解压为同级目录 `cicd-1122` 和 `gitops`。在 Linux 准备 Git 2.30+、Python 3.12、Kustomize 5.7.1、OpenSSL 3 和已核验的离线 wheel。每组命令从两仓共同父目录开始，除非另有说明。
 
@@ -87,13 +87,13 @@ kustomize build projects/project-a/go-api/prd/cluster-a-prd/overlay
 <details>
 <summary><strong>1　准备内网依赖，验证一个服务能断网构建</strong></summary>
 
-按[镜像清单](code/intranet/images.json)原样同步镜像和摘要。另备匹配版本的 Runner helper、SonarQube 插件和 JRE，定期同步 `trivy-db:2` 和 `trivy-java-db:1` 并记录时间。当前没有自动阻止使用过期漏洞库的检查。
+按[镜像清单](code/intranet/images.json)原样同步镜像和摘要。另备匹配版本的 Runner helper、SonarQube 插件和 JRE，定期同步 `trivy-db:2` 和 `trivy-java-db:1` 并记录时间。控制器按 Trivy 主漏洞库的上游发布时间校验，默认超过 48 小时停发。Java 索引另行监测。
 
 **手动配置**　在干净副本中按[站点样例](code/intranet/site.example.json)操作。
 
 1. 将 `ci-templates`、`demo-projects`、`release-management/bridge/supply.py` 和镜像清单的 `ccr.example.invalid/platform` 改为内网前缀。保留摘要。项目应用镜像另设 CCR 路径。
 2. Java 在 `ci-settings.xml` 配 Maven 全量镜像。Node 和前端同时改 `verify.sh` 与锁文件地址，保留 integrity。Python 改索引，保留 wheel 和哈希校验。Go 改 GOPROXY 和 GOSUMDB 地址，保留原校验身份并禁用 direct。
-3. 统一 LF 换行。逐个服务运行 `sha256sum Dockerfile Dockerfile.dockerignore`，人工复核，再更新对应模板的 `PINNED`。供应商流水线不能自行生成期望值。
+3. 统一 LF 换行。逐个服务运行 `sha256sum verify.sh Dockerfile Dockerfile.dockerignore`。Java 另查 ci-settings.xml，前端另查 nginx.conf。运维复核后更新语言模板中 verify 和 package 的 `PINNED`。供应商流水线不能自行生成期望值。
 
 **也可用工具代替以上三步**　从原始副本生成新目录。工具不推送、不联网，也不配置集群或凭据。
 
@@ -106,13 +106,13 @@ cp intranet/site.example.json ../../private-lab/site.json
 python3 tools/intranet.py --site ../../private-lab/site.json --out ../../private-lab/deploy
 ```
 
-在 Runner 配好 `helper_image`、镜像白名单和可信 CA。构建、扫描、节点拉取分别只读，应用镜像写权单独授予上传任务。执行器、容器和节点默认禁止公网，检查代理、DNS、缓存、对象存储重定向和备用源。BuildKit 断网只约束 Dockerfile 的 RUN。
+只在本项目开放必要的 CI_JOB_TOKEN 权限，禁用作业令牌推送。不要把签名、发布或云端凭据配在业务组。在 Runner 配好 `helper_image`、镜像白名单和可信 CA。构建、扫描、节点拉取分别只读，应用镜像写权单独授予上传任务。执行器、容器和节点默认禁止公网，检查代理、DNS、缓存、对象存储重定向和备用源。BuildKit 断网只约束 Dockerfile 的 RUN。
 
 以工具生成的 Go 副本为例，在隔离的 Linux amd64 主机准备模板指定的 Go、Docker BuildKit 和 curl。下面的提交号仅用于本地演练。
 
 ```bash
 cd private-lab/deploy/demo-projects/go-api
-export CI_COMMIT_SHA=c91caf425ab5ccf4edf6588f35de43c7fd605039
+export CI_COMMIT_SHA=e7e8716d601d7e7debd96acc61a8712cf96f3e49
 sh verify.sh
 sh ../../../../cicd-1122/code/tests/container.sh
 ```
@@ -129,13 +129,13 @@ sh ../../../../cicd-1122/code/tests/container.sh
 | 项目 | 复制与配置 |
 |---|---|
 | `applications/project-a/go-api` | 从[五个示例](code/demo-projects/)选 go-api。创建 release 标签，供应商为 Developer，只能通过 MR 合并 main |
-| `platform/ci-templates` | 复制 [ci-templates](code/ci-templates/)，保护 lab-v0.11。供应商只读 |
+| `platform/ci-templates` | 复制 [ci-templates](code/ci-templates/)，保护 lab-v0.12 标签，禁止覆盖。供应商只读。同类服务可共用语言模板 |
 | `releases/project-a/requests` | [requests.yml](code/release-management/bridge/requests.yml) 作根目录 .gitlab-ci.yml。仅机器人创建 release/* 分支并合并 main。普通合并，关闭压缩提交和自动删除源分支 |
-| `platform/release-control` | 复制 [release-management](code/release-management/)，另复制 [control.yml](code/release-management/bridge/control.yml) 为根目录 .gitlab-ci.yml。只允许部门管理员维护 |
+| 自建私有控制项目，如 `platform/release-go-api` | 复制 [release-management](code/release-management/)，另复制 [control.yml](code/release-management/bridge/control.yml) 为根目录 .gitlab-ci.yml。只允许部门管理员维护 |
 | `platform/gitops` | 把部署仓库 code 下的 components、projects 和 .gitignore 放在内部仓库根目录。初始没有 target.yaml，仅受控身份可快进写入 |
 
 1. 在 Members 检查继承权限。保护主干，禁强推和变量覆盖。业务及审批项目开启 **Pipelines must succeed**。
-2. 业务项目 Settings → CI/CD → General pipelines 指定 `go-api.yml@delivery-lab/platform/ci-templates:lab-v0.11`，用 CI Lint 检查 MR 和主干展开的[五个阶段](code/ci-templates/common.yml)。来自供应商外部仓库的代码同样重跑。
+2. 业务项目 Settings → CI/CD → General pipelines 指定 `go-api.yml@delivery-lab/platform/ci-templates:lab-v0.12`，用 CI Lint 检查 MR 和主干展开的[五个阶段](code/ci-templates/common.yml)。来自供应商外部仓库的代码同样重跑。
 3. 在 requests 的 Merge request approvals 设置 `project-a-production`，仅覆盖 main，由内部 PM 或替补中的一人批准。禁止自批、提交人批准和改单条规则，新提交重置审批。实测供应商无法绕过检查、改模板、合并生产单或写入 GitOps。
 
 </details>
@@ -155,6 +155,8 @@ sh ../../../../cicd-1122/code/tests/container.sh
 | `pilot-sign` | 比较复扫和上传记录，使用 Notation 签名服务，另用 crane 读取摘要，只给对应仓库签名写权 |
 | `pilot-controller` | 单台 Linux 主机运行控制任务。用 SOURCE_READ 和 SONAR_READ 读取源码与质量结果，用 REQUESTS_BOT 处理申请，另配受限 Git、Argo CD、kubectl 身份，无签名私钥 |
 
+每个服务单独绑定控制项目（control_id）、受保护执行身份和私有状态目录，禁止混用 Runner 注册。项目内可共用审批库，全部项目共用一个 GitOps 仓库。升级旧版本时先停调度、清查在途单，保留旧库供审计，在空目录重新验证 STG。
+
 按[配置样例](code/release-management/bridge/config.example.json)准备只读 `/etc/delivery/service.json`。填实际地址、服务、项目数字 ID、机器人 ID、Runner ID、供应商和 PM 名单，各控制 Runner 使用同一配置，初始保持 `enabled=false`。确保 GitLab 制品下载无需跳转。控制机安装 Python、PyYAML、Git、Kustomize、kubectl、argocd、crane 和 Notation。用执行账号建立本地状态目录 `/var/lib/delivery`，权限 0700。
 
 项目 PLF 的 CCR 应支持签名读写和不可覆盖的候选标签。试点仅使用 linux/amd64 单平台镜像。按[验签策略](code/release-management/bridge/trustpolicy.example.json)限定单个仓库、内部 CA 和签名证书主体，使用 strict。配置同步填写 `registry`、`notation_store`、`notation_identity` 和密钥别名 `signing_key`。
@@ -170,15 +172,26 @@ notation verify "$IMAGE_BY_DIGEST"
 
 未签名、错误身份和已撤销证书均应失败。CCR 不兼容或无法验证时保持停发。
 
+**增加安全供应商或内部检查**　默认 `builtin` 保留 Trivy 和 SonarQube。接入时按[示例](code/release-management/bridge/security.example.json)替换配置中的 `security`，将 `gateway` 指向部门管理的内网 HTTPS 服务。候选包检查选 `candidate`，STG 验收后、申请生产前的检查选 `release`。
+
+扫描任务由安全平台执行，网关验证报告来源并按[接口约定](code/release-management/bridge/security.py)提供查询。仅向复扫、控制和准入进程分别注入只读 `SECURITY_READ`。每次按项目、提交、流水线、镜像和策略查验，生产前另核对测试快照。网关和厂商适配需内网实施，缺报告时不能放行。
+
 </details>
 
 <details>
 <summary><strong>4　连接 GitOps、Argo CD 和两套隔离集群</strong></summary>
 
-1. 在[服务目录](https://github.com/1056604657/gitops/tree/main/code/projects/project-a)选 go-api。手动增加服务时只复制 base 和两套 overlay，修改标签、名称前缀、命名空间、资源、端口、探针和配置。不要复制 target.yaml 或 snapshots。也可在 `gitops/code` 运行 `python3 tools/init.py billing-api` 生成目录。新增服务仍须登记并适配策略，现有执行器限定 project-a。
+1. 按运维登记的 project、service、clusters 和 namespaces 确定部署范围，每个服务在两个环境各用独立命名空间。在 `gitops/code` 执行下列命令。新增前端加 `--web`，已有示例服务加 `--bootstrap-only`。输出目录须在仓库外且尚不存在。
+
+```bash
+python3 tools/init.py --config /etc/delivery/service.json --bootstrap-out /private/new-profile
+```
+
+手动建目录时按[示例](https://github.com/1056604657/gitops/tree/main/code/projects/project-a)复制 base 和 overlay，修改名称、命名空间、资源、端口、探针与配置，不复制 target.yaml 或 snapshots。只将服务输入加入内部 GitOps 仓库。
+
 2. 将审核过的 `gitops/code/tools` 和内网版 `release-management` 只读放到控制机 `/opt/delivery/` 下。测试和模拟生产各用一套 Argo CD，分别登记 `cluster-a-stg`、`cluster-a-prd` 和命名空间 `project-a-stg`、`project-a-prd`。节点只读项目 CCR。不打通项目间业务网络。是否集中到运维 PLF，等验证跨账号权限和故障影响后再定。
-3. 赋予 Argo CD 仓库只读权。检查[部署入口](https://github.com/1056604657/gitops/tree/main/code/bootstrap/cloud-a)下各环境的 project.yaml 和 applications.yaml，替换为与控制配置完全相同的 GitLab URL。先导入项目，再导入应用生成规则，禁止递归应用整个目录。
-4. STG 自动同步并自愈。PRD 关闭自动同步、清理和自愈。只允许执行身份对指定应用 get 和 sync，禁止修改定义、覆盖目标或自行回退。分目录不能隔离 Git 写权限，保护共享主干并审计每次写入范围。
+3. 赋予 Argo CD 仓库只读权。检查生成目录中两套 project.yaml 和 applications.yaml 的仓库、目标及路径。静态 [bootstrap 示例](https://github.com/1056604657/gitops/tree/main/code/bootstrap/cloud-a)只匹配 go-api。先导入项目，再导入应用生成规则，禁止递归应用整个目录。
+4. STG 自动同步并自愈。PRD 关闭自动同步、清理和自愈。只允许执行身份对指定应用 get 和 sync，禁止修改定义、覆盖目标或自行回退。分目录不能隔离 Git 写权限，保护共享主干并审计每次写入范围。旧的不可变 ConfigMap 保留供恢复，确认没有引用后按变更流程清理。
 5. 在配置中填写 `management`（只读各自的 Application）、`contexts`（只读业务资源）和 `argo_server`（对应模拟生产实例）。为两个环境配置 `smoke` 内网 HTTPS 地址，禁止跳转。`/healthz` 应返回 ok，`/version` 应返回本次完整业务提交号。
 
 </details>
@@ -188,21 +201,19 @@ notation verify "$IMAGE_BY_DIGEST"
 
 **没有独立空白集群就停在离线演练。** 以下由集群管理员操作，调度保持关闭。确认 Kubernetes 1.30+ 支持 matchConditions，云控制面可访问内网准入网关。
 
-1. 在模拟 PRD 业务集群预建 project-a-prd、argocd 和 delivery-system。应用命名空间启用 restricted。按 [RBAC 示例](https://github.com/1056604657/gitops/blob/main/code/bootstrap/cloud-a/admission/rbac.yaml)使用专用同步身份 project-a-prd-sync。另建 delivery-system 下的 pilot-controller-read，授予只读业务权限，集群级只读指定准入注册。移除旧管理员绑定，限制身份冒用。
-2. 内部 CA 签发域名匹配的 TLS 证书。仅允许 API Server 访问网关，后端 TLS 也要验签，禁止公网、明文和缓存批准结果。在 `gitops/code` 设置 `GATE_URL` 为内网 HTTPS 地址，路径为 `/validate`。先用[注册工具](https://github.com/1056604657/gitops/blob/main/code/tools/registration.py)生成文件。
+1. 以下以 go-api 为例。模拟 PRD 业务集群预建 project-a-prd、argocd 和 delivery-system，业务命名空间启用 restricted。生成的 [RBAC](https://github.com/1056604657/gitops/blob/main/code/bootstrap/cloud-a/admission/rbac.yaml) 提供同步身份 project-a-prd-sync 和只读身份 project-a-prd-read。移除旧管理员绑定。其他服务使用各自生成的身份。
+2. 由内部 CA 签发域名匹配的证书。只允许 API Server 访问准入网关，后端也验签，禁止公网、明文和缓存批准结果。填入 `admission_url`（路径 /validate）、`sha256sum /etc/delivery/admission-ca.pem` 计算的完整 PEM 文件摘要和 `argo_prd_user`。
+3. 调度保持关闭。复核配置、更新 `policy_revision` 后，仅在隔离测试副本设 `enabled=true`。在发布模块目录对全量登记执行 `python3 bridge/settings.py /private/services/*.json`，排除身份、镜像仓库或集群范围冲突。分发各自配置到对应授权进程。变更规则后重测 STG 并重新申请。在 `gitops/code` 生成注册文件。
 
 ```bash
 set -eu
-: "${GATE_URL:?请先填入内部 HTTPS 地址}"
 umask 077
 PRIVATE_DIR=$(mktemp -d)
-sha256sum /etc/delivery/admission-ca.pem
-python3 tools/registration.py --url "$GATE_URL" \
-  --ca /etc/delivery/admission-ca.pem > "$PRIVATE_DIR/project-a-prd-gate.json"
+python3 tools/registration.py --config /etc/delivery/service.json \
+  --ca /etc/delivery/admission-ca.pem > "$PRIVATE_DIR/gate.json"
 ```
 
-3. 填 `admission_url`、上面算出的完整 PEM 文件摘要 `admission_ca_sha256` 和审计确认的 `argo_prd_user`。复核配置、更新 `policy_revision` 后，仅在隔离试点设 `enabled=true`。控制端和准入端使用相同配置。规则变更后重新验证 STG 并重新申请。
-4. 在同一控制机隔离运行准入进程，挂载只读代码、配置和状态目录，共用同一本地数据库及文件锁。禁用 NFS 和双写。只注入 SOURCE_READ、REQUESTS_READ、只读 CCR、验签配置和 TLS 凭据，不给机器人或签名权限。在独立终端启动，网关转发到下列回环端口。
+4. 在同一控制机隔离运行准入进程，挂载只读代码、配置和状态目录，共用同一本地数据库及文件锁。禁用 NFS 和双写。仅注入 SOURCE_READ、REQUESTS_READ、只读 CCR、验签配置、TLS 凭据及启用额外检查时的只读安全令牌，不给机器人或签名权限。在独立终端启动，网关转发到下列回环端口。
 
 ```bash
 cd /opt/delivery/release-management
@@ -217,15 +228,15 @@ python3 bridge/admission.py --config /etc/delivery/service.json \
 set -eu
 : "${LAB_CONTEXT:?请先指定隔离集群上下文}"
 : "${PRIVATE_DIR:?请先生成注册文件}"
-kubectl --context "$LAB_CONTEXT" apply --dry-run=server -f "$PRIVATE_DIR/project-a-prd-gate.json"
-kubectl --context "$LAB_CONTEXT" apply --dry-run=server -f bootstrap/cloud-a/admission/rbac.yaml
+kubectl --context "$LAB_CONTEXT" apply --dry-run=server -f "$PRIVATE_DIR/gate.json"
+kubectl --context "$LAB_CONTEXT" apply --dry-run=server -f /private/new-profile/admission/rbac.yaml
 ```
 
 6. **以下命令会修改集群。** 预检和审核均通过后，在同一终端先注册检查，再授权同步。
 
 ```bash
-kubectl --context "$LAB_CONTEXT" apply -f "$PRIVATE_DIR/project-a-prd-gate.json"
-kubectl --context "$LAB_CONTEXT" apply -f bootstrap/cloud-a/admission/rbac.yaml
+kubectl --context "$LAB_CONTEXT" apply -f "$PRIVATE_DIR/gate.json"
+kubectl --context "$LAB_CONTEXT" apply -f /private/new-profile/admission/rbac.yaml
 kubectl --context "$LAB_CONTEXT" get validatingwebhookconfiguration project-a-prd-gate -o yaml
 ```
 
