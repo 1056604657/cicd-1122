@@ -1,8 +1,10 @@
 # GitLab CI/CD 与发布管理
 
-**预研设计 v0.7**　目前只做方案复核，尚未接入真实环境。新版流水线、Demo 和部署文件待实现。
+**v0.8-lab 首批可运行示例**　[手动操作](manuals/lab.md) · [浏览本版代码](https://github.com/1056604657/cicd-1122/tree/e042dfcd263241bdd5834102c9f9a97fac45f74f/code) · [下载与复制](COPY.md)
 
-[一页看懂发版](docs/release.md) · [设计总览](docs/design.md) · [本轮复核](docs/review.md) · [取代码](COPY.md)
+五个服务已通过本地构建和容器冒烟验证。可在临时 Git 仓库演练计划发布、临时发布和失败恢复。 设计基线为 v0.7。真实 GitLab、扫描服务和集群接入待测，生产通道保持关闭。
+
+[实测结果与未接入项](manuals/results.md) · [一页看懂发版](docs/release.md) · [设计总览](docs/design.md) · [本轮复核](docs/review.md) · [取代码](COPY.md)
 
 ## 日常发版
 
@@ -28,7 +30,7 @@
 
 [CI 模板、示例与工具](COPY.md) · [Kubernetes 部署文件](https://github.com/1056604657/gitops/blob/main/COPY.md)
 
-设计放在 `docs/`，手册放在 `manuals/`。首批实现交付时再创建 `code/`，取用页记录版本、依赖与验证状态。
+设计放在 `docs/`，手册放在 `manuals/`。实现放在 `code/`，取用页记录版本、依赖与验证状态。
 
 <details>
 <summary>历史资料</summary>
