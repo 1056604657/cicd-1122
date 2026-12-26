@@ -1,9 +1,0 @@
-__pycache__/
-*.egg-info/
-.pytest_cache/
-dist/
-build/
-.venv/
-.image-digest
-image.env
-test-results.xml
