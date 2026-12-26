@@ -1,42 +1,26 @@
-# GitLab CI/CD 与发布管理
+# 应用发布管理试点
 
-**v0.11-lab 隔离试点**　[生产准入试点](manuals/admission.md) · [百度云内网构建与 Dockerfile 标准](manuals/intranet.md) · [联调接入](manuals/bridge.md) · [本地演练](manuals/lab.md) · [浏览本版代码](https://github.com/1056604657/cicd-1122/tree/c91caf425ab5ccf4edf6588f35de43c7fd605039/code) · [下载与复制](COPY.md)
+**建议先选一个低风险服务，在隔离环境验证公司能否统一管理生产发布。** 试点通过后，再评估成本和推广范围。
 
-[控制程序与配置](code/release-management/bridge/) · [申请单示例](code/release-management/bridge/request.example.json) · [验证记录与待测项](manuals/results.md)
+## 为什么要做
 
-五个服务已用缓存镜像和已有制品完成本地容器验证。示例地址不可直接部署，先按内网手册准备 CCR 和依赖仓库。可在临时 Git 仓库演练计划发布、临时发布和失败恢复。 设计基线为 v0.7。[试点适配器](manuals/bridge.md)默认关闭，真实 GitLab 和集群尚未联调。请勿接入生产。
+供应商目前自行测试和发布。代码交回公司后，项目经理仍需要知道，测试通过的版本、批准上线的版本和最终运行的版本是否一致。出现故障时，部门要能立即停发，查到变更记录，并按预案恢复。
 
-[实测结果与未接入项](manuals/results.md) · [一页看懂发版](docs/release.md) · [设计总览](docs/design.md) · [本轮复核](docs/review.md) · [取代码](COPY.md)
+## 一次发布由谁负责
 
-## 日常发版
+| 环节 | 责任与操作 |
+|---|---|
+| 测试 | 供应商自行合并并发布到 STG。平台统一执行测试和安全扫描，供应商提交验收结果。 |
+| 生产审批 | 供应商在公司 GitLab 提一张申请。由本项目内部经理（PM）或授权替补中的一人审批。计划发布和临时发布同样适用。 |
+| 部署 | 平台在获批时段核对镜像和配置，再滚动更新。审批后换包、改配置或授权过期，须停止发布。 |
+| 异常 | 部门运维负责管理规则、停发及恢复。切换前关闭供应商原有发布账号和任务。供应商不能自行跳过检查或直连生产。 |
 
-供应商自助发 STG。上生产时，供应商提一张单，本项目 PM 或授权替补一人决定是否放行。建议由控制任务在获批时段自动执行并验证。部门管理员统一管规则和异常，日常无需逐单到场。
+## 本次需要的决定
 
-- [计划发布和临时发布怎么选](docs/changes.md)　含紧急修复、纯配置、SQL 和回退。
-- [PM 看什么，部门管理员能做什么](manuals/change-review.md)　含异常操作与拒绝测试。
-- [如何防止换包、重复发版和过期执行](docs/control.md)　含批准失效和暂停条件。
+请指定一名项目经理，协调一家供应商、网络与安全人员，安排隔离集群和内网构建资源。首个服务须部署在 Kubernetes，测试与模拟生产使用同一镜像，且不涉及数据库变更。
 
-## 自己手动配置
+**验收时现场演示**　断开公网仍能构建。未审批、换包和跨项目操作均能拦截。故障后能恢复原版本，并查到批准人、时间及实际版本。运维记录恢复耗时、接入工时和资源费用。关键项未通过就暂停推广。
 
-1. [从空白 GitLab 建立第一个项目](manuals/gitlab.md)　建组、授权、保护分支、单人审批、Runner。
-2. [核对 GitOps 接入条件](https://github.com/1056604657/gitops/blob/main/manuals/preflight.md)　检查集群、镜像仓库和环境隔离。
-3. [试点与验收](docs/platform.md)　先用一个服务验证正常发布、拒绝和恢复。
+**当前进度**　v0.11-lab 的 47 项本地测试已通过。公司 GitLab 和百度云尚未联调，真实恢复能力仍待验证。此阶段不接生产。
 
-## 技术设计
-
-- [CI 流水线](docs/pipeline.md) · [安全检查与跨环境镜像差异](docs/security.md)
-- [共享 GitOps 仓库目录](https://github.com/1056604657/gitops/blob/main/docs/targets.md) · [Kustomize 与 Argo CD](https://github.com/1056604657/gitops/blob/main/docs/deployment.md)
-- [方案对比与灾备验证](docs/evaluation.md)
-
-## 取用文件
-
-[CI 模板、示例与工具](COPY.md) · [Kubernetes 部署文件](https://github.com/1056604657/gitops/blob/main/COPY.md)
-
-设计放在 `docs/`，手册放在 `manuals/`。实现放在 `code/`，取用页记录版本、依赖与验证状态。
-
-<details>
-<summary>历史资料</summary>
-
-[旧版离线快照](archive/legacy/README.md) 仅供追溯。旧模板、旧 Demo 和旧 GitOps 配置均未纳入新版验收。
-
-</details>
+[操作与代码下载](COPY.md)　·　[部署仓库](https://github.com/1056604657/gitops)
