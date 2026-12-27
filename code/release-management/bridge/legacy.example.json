@@ -1,0 +1,9 @@
+{
+  "files": [
+    {
+      "path": "/app/config.json",
+      "stg_sha256": "330e5b4db9a747b97ccfd32496d9de8d7b0147be83ad67850c252d7763d8ac91",
+      "prd_sha256": "94be19ad8ec6a39b88155a6a4a63685c31f9a61ca406d8652ea26ba0bbcd3c2e"
+    }
+  ]
+}

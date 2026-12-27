@@ -8,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import recovery
 import supply
 from approval import InvalidRequest, Review, fingerprint, intent, utc
 from http_api import GitLab, check, load_json
@@ -50,6 +51,8 @@ class Controller:
         if phase == "tested":
             check(
                 saved["policy"] == fingerprint(self.c)
+                and supply.production(self.c, saved["meta"])["digest"]
+                == supply.production(self.c, meta)["digest"]
                 and all(
                     saved["meta"][k] == meta[k]
                     for k in ("project", "pipeline", "jobs", "sha", "archive", "digest")
@@ -104,14 +107,17 @@ class Controller:
         )
         previous = self.d.pointer("prd")
         baseline = self.d.baseline(previous)
-        record = self.d.prepare("prd", meta["digest"])
+        target = supply.production(self.c, meta)
+        record = self.d.prepare("prd", target["digest"])
         check(
-            image == record["image"] == candidate["record"]["image"],
-            "A mode requires identical digest",
+            image == candidate["record"]["image"]
+            and record["image"] == supply.repository(self.c) + "@" + target["digest"],
+            "candidate image binding",
         )
         check(previous != pin(record), "already deployed")
         plan = {
             "id": rid,
+            "mode": "B" if "legacy" in self.c else "A",
             "policy": fingerprint(self.c),
             "request": request,
             "evidence": meta,
@@ -151,7 +157,7 @@ class Controller:
             rid == plan["id"] == self.prefix + "issue-" + str(request["iid"])
             and meta["project"] == self.c["source_id"]
             and request["pipeline"] == meta["pipeline"]
-            and record["image"] == plan["tested"]["image"]
+            and plan["mode"] == ("B" if "legacy" in self.c else "A")
             and self.j.get(self.candidate(meta))
             == (
                 "tested",
@@ -167,7 +173,7 @@ class Controller:
         data["pm"] = pm
 
         def guard(merged=True):
-            check(self.qualify(meta) == record["image"], "digest mismatch")
+            recovery.images_match(self.c, plan, self.qualify(meta))
             check(self.review.approved(ref, plan, merged) == pm, "approval changed")
             check(
                 supply.release_controls(self.c, meta, plan["tested"])
@@ -195,56 +201,65 @@ class Controller:
         self.d.admission_ready()
         self.j.put(rid, "writing", data)
         self.d.push(record, previous, guard)
-        self.j.put(rid, "syncing", data)
+        data["pointer_commit"] = self.d.head
+        self.synchronize(rid, data, guard)
+
+    def synchronize(self, rid, data, guard, rollback=False):
+        operation = data["rollback"] if rollback else data
+        plan = operation["plan"]
+        record = plan["target"]
+        prefix = "rollback_" if rollback else ""
+        self.j.put(rid, prefix + "syncing", data)
 
         def authorize():
             self.d.admission_ready()
             guard()
-            check("admit_from" not in data, "duplicate synchronization")
-            data["admit_from"] = int(time.time())
-            self.j.put(rid, "syncing", data)
+            check("admit_from" not in operation, "duplicate synchronization")
+            operation["admit_from"] = int(time.time())
+            self.j.put(rid, prefix + "syncing", data)
 
         with self.j.admission():
             self.d.sync(record, authorize)
-            check("admit_from" in data, "missing admission lease")
-            self.j.put(rid, "observing", data)
-            self.d.observe(record, meta["sha"])
+            check("admit_from" in operation, "missing admission lease")
+            self.j.put(rid, prefix + "observing", data)
+            self.d.observe(record, plan["evidence"]["sha"])
             self.d.admission_ready()
             self.j.guard()
-        self.j.put(rid, "completed", data)
+        self.j.put(rid, "rolled_back" if rollback else "completed", data)
 
     def reconcile(self, iid):
-        # Read-only for external systems. No merge, sync, retry or rollback here.
+        # Read-only external checks. No synchronization, merge or retry.
         check(type(iid) is int and iid > 0, "issue")
         rid = self.prefix + "issue-" + str(iid)
         phase, data = self.j.get(rid)
-        check(phase in ("syncing", "observing"), "not an uncertain sync")
-        plan = data["plan"]
+        rollback = phase in ("rollback_syncing", "rollback_observing")
+        check(rollback or phase in ("syncing", "observing"), "not an uncertain sync")
+        operation = data["rollback"] if rollback else data
+        plan = operation["plan"]
         check(
-            "admit_from" in data
-            and plan["id"] == rid
+            "admit_from" in operation
+            and data["plan"]["id"] == rid
             and plan["policy"] == fingerprint(self.c)
-            and data["mr"]["plan"] == fingerprint(plan),
+            and operation["mr"]["plan"] == fingerprint(plan)
+            and (not rollback or plan["target"] == data["plan"]["baseline"]),
             "no authorized sync or changed plan",
         )
         record = plan["target"]
         check(self.d.pointer("prd") == pin(record), "target drift")
         self.d.manifest(record)
-        check(
-            supply.verify(self.c, plan["evidence"]) == record["image"], "registry drift"
-        )
+        recovery.images_match(self.c, plan, supply.verify(self.c, plan["evidence"]))
         self.d.admission_ready()
         self.d.observe(record, plan["evidence"]["sha"])
         self.d.unchanged()
-        data["reconciled_from"] = phase
-        self.j.put(rid, "completed", data)
+        operation["reconciled_from"] = phase
+        self.j.put(rid, "rolled_back" if rollback else "completed", data)
 
     def tick(self):
         self.j.guard()
         # A previous operation with an uncertain result blocks all new PRD actions.
         pending = self.j.db.execute(
             "SELECT id,phase FROM releases WHERE id GLOB ? AND phase NOT IN "
-            "('completed','cancelled','rejected') ORDER BY rowid LIMIT 1",
+            "('completed','cancelled','rejected','rolled_back') ORDER BY rowid LIMIT 1",
             (self.prefix + "issue-*",),
         ).fetchone()
         if pending:
@@ -288,7 +303,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "action",
-        choices=("collect", "publish", "sign", "stage", "tick", "notify", "reconcile"),
+        choices=(
+            "collect",
+            "publish",
+            "sign",
+            "stage",
+            "tick",
+            "notify",
+            "reconcile",
+            "rollback-source",
+            "rollback-scan",
+            "rollback-request",
+            "rollback",
+        ),
     )
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--state", type=Path)
@@ -309,6 +336,16 @@ def main():
             "untrusted control project or ref",
         )
     os.umask(0o077)
+    rollback = args.action.startswith("rollback")
+    if rollback:
+        issue, ticket, pipeline = recovery.inputs()
+        if args.action == "rollback-scan":
+            source = load_json(Path("recovery-source.json").read_text())
+            result = recovery.scan(c, source)
+            with Path("recovery-scan.json").open("x") as out:
+                json.dump(result, out)
+            return
+        actor = recovery.operator(c, pipeline)
     if args.action == "collect":
         supply.collect(c, Path.cwd() / "quarantine")
         return
@@ -340,11 +377,21 @@ def main():
             gitops = Delivery(c, work)
             review = (
                 Review(c, GitLab(c["gitlab"], c["requests_id"], "REQUESTS_BOT"))
-                if args.action == "tick"
+                if args.action == "tick" or rollback
                 else None
             )
             controller = Controller(c, journal, gitops, app, review)
-            if args.action == "stage":
+            if rollback:
+                rb = recovery.Recovery(controller, issue, ticket, pipeline, actor)
+                if args.action == "rollback-source":
+                    result = rb.locate()
+                    with Path("recovery-source.json").open("x") as out:
+                        json.dump(result, out)
+                elif args.action == "rollback-request":
+                    rb.request(load_json(Path("recovery-scan.json").read_text()))
+                else:
+                    rb.execute(int(os.environ["ROLLBACK_MR"]))
+            elif args.action == "stage":
                 controller.stage(load_json(Path("signed.json").read_text()))
             elif args.action == "reconcile":
                 controller.reconcile(args.issue)

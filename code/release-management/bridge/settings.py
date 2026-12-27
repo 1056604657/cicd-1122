@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from http_api import check, load_json
-from security import validate_security
+from security import require_isolated_test, validate_security
 
 ID = r"[a-z](?:[a-z0-9-]*[a-z0-9])?"
 HOST = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*"
@@ -65,6 +65,8 @@ def validate_config(c):
             "max_age_seconds observe_seconds notifications security"
         ).split()
     )
+    if "legacy" in c:
+        fields.add("legacy")
     check(set(c) == fields, "unknown or missing service settings")
     check(
         c["enabled"] is True and type(c["notifications"]) is bool,
@@ -164,6 +166,11 @@ def validate_config(c):
         "invalid limits",
     )
     validate_security(c["security"], endpoint)
+    if "legacy" in c:
+        from pair import validate
+
+        validate(c["legacy"])
+        require_isolated_test(c["security"])
 
 
 def validate_catalog(registrations):

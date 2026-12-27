@@ -10,6 +10,12 @@ Read-only HTTPS contract: GET {gateway}/v1/results/{source_id}/{pipeline}/
 JSON responses have exactly the fields validated below. Times are UTC Unix
 seconds. Adapters translate the native tool verdict, store raw reports privately
 and return the report ID + SHA256. The controller never executes vendor code.
+
+For legacy services, release reports for the derived image must identify
+digest=PRD digest and stg_digest=the tested image digest in subject, plus
+the original STG revision/cluster/snapshot. Only the approved security
+platform runs isolated-production-test, in an environment without access
+to real production endpoints or credentials.
 """
 
 import os
@@ -18,6 +24,20 @@ import time
 
 from http_api import call, check
 from approval import fingerprint
+
+
+ISOLATED_TEST = "isolated-production-test"
+
+
+def require_isolated_test(policy):
+    check(
+        policy["mode"] == "integrated"
+        and any(
+            t["name"] == ISOLATED_TEST and t["phase"] == "release"
+            for t in policy["tasks"]
+        ),
+        "legacy packaging requires an isolated production test",
+    )
 
 
 def validate_security(policy, endpoint):
@@ -76,12 +96,21 @@ def subject(c, meta, tested):
         digest=meta["digest"],
         policy_revision=c["policy_revision"],
     )
+    stg_digest = meta["digest"]
+    if "stg_digest" in meta:
+        stg_digest = meta["stg_digest"]
+        check(
+            "legacy" in c
+            and stg_digest != meta["digest"]
+            and re.fullmatch("sha256:[a-f0-9]{64}", stg_digest),
+            "invalid parent digest",
+        )
+        identity["stg_digest"] = stg_digest
     if tested is not None:
         check(
             tested["service"] == c["service"]
             and tested["environment"] == "stg"
-            and tested["image"]
-            == c["registry"] + "/" + c["service"] + "@" + meta["digest"]
+            and tested["image"] == c["registry"] + "/" + c["service"] + "@" + stg_digest
             and re.fullmatch("[a-f0-9]{64}", tested["snapshot"]),
             "wrong STG assessment",
         )
@@ -104,6 +133,9 @@ def assess(c, meta, tested=None):
         if task["phase"] != phase:
             continue
         name = task["name"]
+        if "legacy" in c and name == ISOLATED_TEST and "stg_digest" not in meta:
+            # This particular task runs only on the derived production digest.
+            continue
         url = (
             f"{policy['gateway']}/v1/results/{meta['project']}/{meta['pipeline']}/"
             f"{phase}/{name}/{meta['digest'][7:]}"

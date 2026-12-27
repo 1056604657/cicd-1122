@@ -27,7 +27,7 @@ def utc(value):
     return int(datetime.fromisoformat(value).timestamp())
 
 
-def member(api, uid):
+def member(api, uid, minimum=30):
     check(type(uid) is int and uid > 0, "invalid user")
     user = api(f"/members/all/{uid}")
     expiry = user.get("expires_at")
@@ -37,7 +37,7 @@ def member(api, uid):
         and user.get("membership_state", "active") == "active"
         and user.get("bot", False) is False
         and (expiry is None or date.fromisoformat(expiry) > datetime.now(UTC).date())
-        and user["access_level"] >= 30,
+        and user["access_level"] >= minimum,
         "membership",
     )
 
@@ -138,7 +138,11 @@ class Review:
                 "source_branch": branch,
                 "target_branch": "main",
                 "title": plan["request"]["kind"] + " " + rid,
-                "description": "请在 Changes 核对完整清单。一次批准授权在指定时段自动执行。关闭原 Issue 可撤回未执行步骤。",
+                "description": (
+                    "仅授权恢复本服务的上一生产快照。请确认故障单、数据兼容性、目标摘要及截止时间，批准后由部门运维手动执行。"
+                    if plan["request"].get("scope") == "application-rollback"
+                    else "请在 Changes 核对完整清单。一次批准授权在指定时段自动执行。关闭原 Issue 可撤回未执行步骤。"
+                ),
                 "remove_source_branch": False,
                 "squash": False,
             },
@@ -154,7 +158,18 @@ class Review:
 
     def approved(self, ref, plan, merged=False):
         api = self.api
-        rid = self.c["service"] + "-issue-" + str(plan["request"]["iid"])
+        request = plan["request"]
+        if request.get("scope") == "application-rollback":
+            check(
+                type(request["control_pipeline"]) is int
+                and request["control_pipeline"] > 0
+                and type(request["iid"]) is int
+                and request["iid"] > 0,
+                "invalid rollback identifiers",
+            )
+            rid = f"{self.c['service']}-rollback-{request['iid']}-{request['control_pipeline']}"
+        else:
+            rid = self.c["service"] + "-issue-" + str(request["iid"])
         check(
             fingerprint(plan) == ref["plan"]
             and plan["id"] == rid

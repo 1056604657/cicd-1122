@@ -2,12 +2,30 @@
 spec:
   inputs:
     action:
-      options: [stage, tick, notify]
+      options: [stage, tick, notify, rollback_request, rollback]
       default: tick
+    rollback_issue:
+      type: string
+      default: '0'
+      regex: '^(0|[1-9][0-9]{0,14})$'
+      description: "回滚时填写故障版本原业务 Issue 的项目内编号"
+    rollback_mr:
+      type: string
+      default: '0'
+      regex: '^(0|[1-9][0-9]{0,14})$'
+      description: "执行 rollback 时填写本次回滚 MR 编号，不包含 !"
+    rollback_ticket:
+      type: string
+      default: 'NONE'
+      regex: '^(NONE|[A-Z][A-Z0-9]{1,15}-[1-9][0-9]{0,14})$'
+      description: "内部事故或变更记录编号，例如 INC-42"
 ---
 variables:
   GIT_STRATEGY: clone
   GIT_SUBMODULE_STRATEGY: none
+  ROLLBACK_ISSUE: "$[[ inputs.rollback_issue ]]"
+  ROLLBACK_MR: "$[[ inputs.rollback_mr ]]"
+  ROLLBACK_TICKET: "$[[ inputs.rollback_ticket ]]"
   LAB_ACTION: "$[[ inputs.action ]]"
 workflow:
   rules:
@@ -92,3 +110,48 @@ notify:
   dependencies: []
   script:
     - python3 bridge/controller.py notify --config /etc/delivery/service.json --state /var/lib/delivery
+
+# 只有部门控制项目的受保护 main 手工流水线可以发起回滚。
+.rollback-request:
+  rules:
+    - if: '$LAB_ACTION == "rollback_request" && $CI_PIPELINE_SOURCE == "web"'
+rollback-source:
+  extends: .rollback-request
+  stage: collect
+  tags: [pilot-controller]
+  resource_group: pilot-writer
+  dependencies: []
+  script:
+    - python3 bridge/controller.py rollback-source --config /etc/delivery/service.json --tools /opt/delivery/tools --state /var/lib/delivery
+  artifacts:
+    access: maintainer
+    paths: [recovery-source.json]
+    expire_in: 1 hour
+rollback-scan:
+  extends: .rollback-request
+  stage: upload
+  tags: [pilot-quarantine]
+  dependencies: [rollback-source]
+  script:
+    - python3 bridge/controller.py rollback-scan --config /etc/delivery/service.json
+  artifacts:
+    access: maintainer
+    paths: [recovery-scan.json]
+    expire_in: 1 hour
+rollback-request:
+  extends: .rollback-request
+  stage: deploy
+  tags: [pilot-controller]
+  resource_group: pilot-writer
+  dependencies: [rollback-scan]
+  script:
+    - python3 bridge/controller.py rollback-request --config /etc/delivery/service.json --tools /opt/delivery/tools --state /var/lib/delivery
+rollback:
+  stage: deploy
+  rules:
+    - if: '$LAB_ACTION == "rollback" && $CI_PIPELINE_SOURCE == "web"'
+  tags: [pilot-controller]
+  resource_group: pilot-writer
+  dependencies: []
+  script:
+    - python3 bridge/controller.py rollback --config /etc/delivery/service.json --tools /opt/delivery/tools --state /var/lib/delivery

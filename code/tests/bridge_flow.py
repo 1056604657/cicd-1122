@@ -22,6 +22,7 @@ sys.path[:0] = [str(BRIDGE), str(TOOLS / "tools")]
 import admission
 import approval
 import controller
+import recovery
 import objects
 import supply
 import security
@@ -73,16 +74,16 @@ class Fake:
                 default_branch="main",
                 ci_config_path="go-api.yml@delivery-lab/platform/ci-templates:lab-v0.12",
             )
-        if path == "/pipelines/912":
+        if path == "/pipelines/" + str(self.form["pipeline"]):
             return dict(
                 project_id=101,
-                id=912,
+                id=self.form["pipeline"],
                 ref="main",
                 sha=self.sha,
                 status="success",
                 source="push",
             )
-        if path.startswith("/pipelines/912/jobs"):
+        if path.endswith("/jobs?per_page=100&include_retried=false"):
             return self.tasks
         if path == "/repository/branches/main":
             return dict(protected=True, commit={"id": self.sha})
@@ -595,6 +596,322 @@ class Flow(Fixture, unittest.TestCase):
             rb = b.prepare("prd", "sha256:" + "b" * 64)
             a.push(ra, None, lambda: None, False)
             self.assertRaises(ValueError, b.push, rb, None, lambda: None, False)
+
+
+class DeploymentCycles(Fixture, unittest.TestCase):
+    """Two releases, then rollback, with real GitOps and SQLite operations."""
+
+    legacy = False
+
+    def setUp(self):
+        self.saved_files = {}
+        self.live = None
+        self.observed = []
+        self.reports = {}
+        self.sync_failed = False
+        super().setUp()
+        self.pm = approval.Review(self.c, self.gitlab)
+
+    def gitlab(self, path, method="GET", body=None):
+        if path.startswith("/repository/files/") and path.endswith("?ref=main"):
+            content = self.saved_files[path.split("%2F")[1].split("?")[0]]
+            return {"content": base64.b64encode(content.encode()).decode()}
+        result = self.fake.requests(path, method, body)
+        if path.endswith("/merge"):
+            self.saved_files[self.fake.action["file_path"].split("/")[1]] = (
+                self.fake.action["content"]
+            )
+        return result
+
+    def worker(self):
+        d = Delivery(self.c, self.enterContext(tempfile.TemporaryDirectory()))
+        d.admission_ready = lambda: None
+        d.confirm = lambda record, sha=None: self.assertEqual(record, self.live)
+        d.pods = lambda env: {"items": []}
+
+        def read(env, management, kind, name):
+            if self.live:
+                return next(
+                    doc
+                    for doc in yaml.safe_load_all(d.manifest(self.live))
+                    if doc["kind"].lower() == kind
+                )
+
+        d.read = read
+
+        def application(env):
+            if not self.live:
+                return None
+            from bootstrap import applications
+
+            app = applications(d.routes[env], self.c["gitops"])["spec"]["template"]
+            app["metadata"]["namespace"] = "argocd"
+            app["spec"]["source"].update(
+                path=self.live["path"], targetRevision=self.live["revision"]
+            )
+            app["status"] = dict(
+                sync={"revision": self.live["revision"]},
+                operationState={"phase": "Succeeded"},
+            )
+            return app
+
+        d.app = application
+
+        def sync(record, guard):
+            guard()
+            self.syncs += 1
+            phase, data = self.j.get(self.issue)
+            op = data.get("rollback", data)
+            plan = op["plan"]
+            self.assertEqual(record, plan["target"])
+            self.assertEqual(d.pointer("prd"), controller.pin(record))
+            obj = next(
+                doc
+                for doc in yaml.safe_load_all(d.manifest(record))
+                if doc["kind"] == "Deployment"
+            )
+            info = dict(
+                userInfo={"username": self.c["argo_prd_user"]},
+                object=obj,
+                namespace="project-a-prd",
+                name=obj["metadata"]["name"],
+                operation="CREATE",
+                kind=dict(group="apps", version="v1", kind="Deployment"),
+                resource=dict(group="apps", version="v1", resource="deployments"),
+            )
+
+            def decide():
+                return admission.decide(self.c, self.root, info, self.fake, self.gitlab)
+
+            self.assertEqual(decide(), plan["id"])
+            if self.legacy:
+                report = self.reports[plan["target"]["image"]]
+                with patch.dict(report, verdict="revoked"):
+                    self.assertRaises(ValueError, decide)
+                with patch.dict(
+                    obj["spec"]["template"]["spec"]["containers"][0],
+                    image=plan["tested"]["image"],
+                ):
+                    self.assertRaises(ValueError, decide)
+            if phase == "rollback_syncing":
+                with patch.dict(
+                    obj["spec"]["template"]["spec"]["containers"][0],
+                    image=data["plan"]["target"]["image"],
+                ):
+                    self.assertRaises(ValueError, decide)
+                with patch.object(self.fake, "voter", 301):
+                    self.assertRaises(ValueError, decide)
+                self.assertEqual(decide(), plan["id"])
+            self.live = record
+            if self.sync_failed:
+                raise TimeoutError("sync response lost")
+
+        d.sync = sync
+        d.observe = lambda rec, sha: self.observed.append((rec["image"], sha))
+        return controller.Controller(self.c, self.j, d, self.fake, self.pm)
+
+    def tick(self, stage=False, **kwargs):
+        if stage:
+            if self.legacy:
+                self.configure_legacy()
+                self.attach_pair("b")
+            self.worker().stage(self.meta)
+            if self.legacy:
+                self.report()
+        else:
+            self.worker().tick()
+
+    def configure_legacy(self):
+        self.c["legacy"] = json.loads((BRIDGE / "legacy.example.json").read_text())
+        self.c["security"].update(
+            mode="integrated",
+            gateway="https://security.test",
+            tasks=[
+                dict(
+                    name="isolated-production-test",
+                    provider="ops",
+                    phase="release",
+                    max_age_seconds=86400,
+                )
+            ],
+        )
+        self.enterContext(patch.dict(os.environ, SECURITY_READ="test"))
+
+        def gateway(url, headers, **kwargs):
+            return self.reports[
+                supply.repository(self.c) + "@sha256:" + url.split("/")[-1]
+            ]
+
+        self.enterContext(patch.object(security, "call", gateway))
+
+    def attach_pair(self, letter):
+        meta = self.meta
+        meta["policy"] = approval.fingerprint(self.c)
+        prd = {
+            k: meta[k]
+            for k in ("project", "pipeline", "sha", "policy", "checked", "db_updated")
+        }
+        prd.update(
+            digest="sha256:" + letter * 64,
+            stg_digest=meta["digest"],
+            archive="4" * 64,
+            comparison=dict(
+                schema="config-layer/v1",
+                files=self.c["legacy"]["files"],
+                base_rootfs_sha256="3" * 64,
+                runtime_sha256="5" * 64,
+                layer_sha256="6" * 64,
+            ),
+            evidence={
+                "production.scan.json": "7" * 64,
+                "production.sbom.cdx.json": "8" * 64,
+            },
+        )
+        meta["production"] = prd
+        meta["pair_sha256"] = supply.pair_fingerprint(meta)
+
+    def report(self):
+        prd = self.meta["production"]
+        tested = self.j.get("go-api-ci-" + str(self.meta["pipeline"]))[1]["record"]
+        self.reports[supply.repository(self.c) + "@" + prd["digest"]] = dict(
+            schema="security/v1",
+            task="isolated-production-test",
+            provider="ops",
+            phase="release",
+            verdict="pass",
+            subject=security.subject(self.c, prd, tested),
+            report_id="isolation-pass",
+            report_sha256="1" * 64,
+            finished_at=int(time.time()),
+            expires_at=int(time.time()) + 7200,
+        )
+
+    def deploy(self):
+        self.tick()
+        self.fake.voter = 401
+        self.tick()
+
+    def second(self, lost=False):
+        self.deploy()
+        self.previous = self.live
+        self.fake = Fake()
+        self.fake.issue = 8
+        self.fake.form["pipeline"] = 913
+        self.fake.sha = "e" * 40
+        self.issue = "go-api-issue-8"
+        for task in self.fake.tasks:
+            task["pipeline"]["id"] = 913
+            task["commit"]["id"] = self.fake.sha
+        self.meta.update(pipeline=913, sha=self.fake.sha, digest="sha256:" + "e" * 64)
+        if self.legacy:
+            self.attach_pair("c")
+        self.worker().stage(self.meta)
+        if self.legacy:
+            self.report()
+        if lost:
+            self.sync_failed = True
+            self.assertRaises(TimeoutError, self.deploy)
+            self.sync_failed = False
+        else:
+            self.deploy()
+        self.failed = self.live
+        self.fake = Fake()
+        self.fake.state = (
+            "closed"  # a supplier cannot block recovery by closing the original issue
+        )
+
+    def recovery(self, pipeline=93):
+        return recovery.Recovery(
+            self.worker(), self.fake_issue(), "INC-42", pipeline, 402
+        )
+
+    def fake_issue(self):
+        return int(self.issue.rsplit("-", 1)[1])
+
+    def request(self):
+        source = self.recovery(92).locate()
+        now = int(time.time())
+        self.recovery(92).request(dict(source=source, db_updated=now, checked=now))
+        self.assertEqual(self.j.get(self.issue)[0], "rollback_approval")
+        return self.j.get(self.issue)[1]["rollback"]["plan"]
+
+    def cycle(self, lost=False):
+        self.second(lost)
+        head = git(self.remote, "rev-parse", "HEAD")
+        plan = self.request()
+        self.assertEqual(plan["target"], self.previous)
+        self.assertEqual(plan["failed_target"], self.failed)
+        self.assertRaises(ValueError, self.recovery().execute, 88)
+        self.fake.voter = 402  # original operator cannot self-approve
+        self.assertRaises(ValueError, self.recovery().execute, 88)
+        self.fake.voter = 401
+        self.assertRaises(ValueError, self.recovery().execute, 89)
+        self.assertRaises(ValueError, self.recovery(91).execute, 88)
+        self.assertEqual(head, git(self.remote, "rev-parse", "HEAD"))
+        self.recovery().execute(88)
+        self.assertEqual(self.j.get(self.issue)[0], "rolled_back")
+        self.assertEqual(self.observed[-1], (self.previous["image"], "a" * 40))
+        self.assertEqual(self.live, self.previous)
+        self.assertEqual(
+            git(self.remote, "diff", "--name-only", head, "HEAD"),
+            "projects/project-a/go-api/prd/cluster-a-prd/target.yaml",
+        )
+        self.assertRaises(ValueError, self.recovery().execute, 88)
+        self.assertEqual(self.syncs, 3)
+        self.tick()
+
+    def test_controlled_rollback(self):
+        self.cycle()
+
+    def test_no_first_deploy_recovery(self):
+        self.deploy()
+        self.assertRaisesRegex(ValueError, "no approved prior", self.recovery().locate)
+
+    def test_rollback_timeout_reconcile(self):
+        self.second()
+        self.request()
+        self.fake.voter = 401
+        self.sync_failed = True
+        self.assertRaises(TimeoutError, self.recovery().execute, 88)
+        self.assertRaises(ValueError, self.tick)
+        self.assertRaises(ValueError, self.recovery().execute, 88)
+        self.worker().reconcile(8)
+        self.assertEqual(self.j.get(self.issue)[0], "rolled_back")
+        self.assertEqual(self.observed[-1], (self.previous["image"], "a" * 40))
+        self.assertEqual(self.syncs, 3)
+
+    def test_rollback_stop_and_expiry(self):
+        self.second()
+        head = git(self.remote, "rev-parse", "HEAD")
+        (self.root / "STOP").touch()
+        plan = self.request()
+        self.fake.voter = 401
+        self.assertRaisesRegex(ValueError, "frozen", self.recovery().execute, 88)
+        (self.root / "STOP").unlink()
+        self.sig = False
+        self.assertRaisesRegex(ValueError, "revoked", self.recovery().execute, 88)
+        self.sig = True
+        with patch(
+            "time.time", return_value=approval.utc(plan["request"]["last_start"]) + 1
+        ):
+            self.recovery().execute(88)
+        self.assertEqual(self.j.get(self.issue)[0], "completed")
+        self.assertEqual(head, git(self.remote, "rev-parse", "HEAD"))
+
+
+class PairedCycle(DeploymentCycles):
+    legacy = True
+
+    def test_controlled_rollback(self):
+        self.cycle(lost=True)
+        self.assertTrue(self.live["image"].endswith("b" * 64))
+
+    def test_mismatched_production_test(self):
+        report = next(iter(self.reports.values()))
+        report["subject"]["digest"] = self.meta["digest"]
+        self.assertRaisesRegex(ValueError, "security evidence mismatch", self.tick)
+        self.assertEqual(self.j.get(self.issue)[0], "new")
+        self.assertEqual(self.syncs, 0)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import recovery
 import supply
 from approval import Review, fingerprint, intent, utc
 from http_api import GitLab, check, load_json
@@ -40,11 +41,33 @@ def active(root, service):
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN")
         (row,) = db.execute(
-            "SELECT id,document FROM releases WHERE phase IN ('syncing','observing')"
+            "SELECT id,phase,document FROM releases WHERE phase IN "
+            "('syncing','observing','rollback_syncing','rollback_observing')"
         ).fetchall()
-        rid, raw = row
+        rid, phase, raw = row
         data = load_json(raw)
-        plan = data["plan"]
+        rollback = phase.startswith("rollback_")
+        check(rollback == ("rollback" in data), "operation type changed")
+        plan = data["rollback"]["plan"] if rollback else data["plan"]
+        check(
+            rollback == (plan["request"]["scope"] == "application-rollback"),
+            "operation scope",
+        )
+        if rollback:
+            prior = db.execute(
+                "SELECT document FROM releases WHERE id=? AND phase='completed'",
+                (plan["previous_release"],),
+            ).fetchone()
+            check(prior, "previous release missing")
+            old = load_json(prior[0])["plan"]
+            check(
+                fingerprint(old) == plan["previous_plan"]
+                and all(
+                    old[k] == plan[k]
+                    for k in ("target", "tested", "evidence", "rendered", "policy")
+                ),
+                "unverified rollback plan",
+            )
         number = plan["request"]["pipeline"]
         tested = db.execute(
             "SELECT document FROM releases WHERE id=? AND phase='tested'",
@@ -59,13 +82,13 @@ def active(root, service):
             "STG record",
         )
         check(
-            rid == plan["id"] == f"{service}-issue-{plan['request']['iid']}",
+            rid == data["plan"]["id"] == f"{service}-issue-{plan['request']['iid']}",
             "release identity",
         )
         return data
 
 
-def window(c, data):
+def window(c, data, rollback=False):
     now = time.time()
     plan = data["plan"]
     request = plan["request"]
@@ -75,7 +98,10 @@ def window(c, data):
         "expired lease",
     )
     check(
-        0 <= now - plan["evidence"]["checked"] <= c["max_age_seconds"], "stale evidence"
+        0
+        <= now - (plan["scan"] if rollback else plan["evidence"])["checked"]
+        <= c["max_age_seconds"],
+        "stale evidence",
     )
 
 
@@ -93,10 +119,12 @@ def decide(c, root, info, source, requests):
     )
     service = c["service"]
     data = active(root, service)
-    window(c, data)
-    plan = data["plan"]
+    rollback = "rollback" in data
+    operation = data["rollback"] if rollback else data
+    window(c, operation, rollback)
+    plan = operation["plan"]
     check(plan["policy"] == fingerprint(c), "policy changed")
-    request, meta, ref = plan["request"], plan["evidence"], data["mr"]
+    request, meta, ref = plan["request"], plan["evidence"], operation["mr"]
     check(
         ref["path"] == "requests/" + plan["id"] + ".json"
         and ref["branch"] == "release/" + plan["id"]
@@ -122,22 +150,25 @@ def decide(c, root, info, source, requests):
         "target binding",
     )
     compare(info, plan, c)
-    supply.verify_controls(c, meta)
+    if rollback:
+        recovery.proof(c, data, plan)
+    else:
+        check(plan["mode"] == ("B" if "legacy" in c else "A"), "wrong release mode")
+        supply.verify_controls(c, meta)
+        check(
+            supply.release_controls(c, meta, plan["tested"]) == plan["security"],
+            "release security evidence changed",
+        )
+        recovery.images_match(c, plan, supply.verify(c, meta))
+        check(
+            intent(c, source, request["iid"]) == request, "issue withdrawn or changed"
+        )
     check(
-        supply.release_controls(c, meta, plan["tested"]) == plan["security"],
-        "release security evidence changed",
-    )
-    check(
-        target["image"] == plan["tested"]["image"] == supply.verify(c, meta),
-        "unsigned or replaced image",
-    )
-    check(
-        Review(c, requests).approved(ref, plan, merged=True) == data["pm"],
+        Review(c, requests).approved(ref, plan, merged=True) == operation["pm"],
         "approval changed",
     )
-    check(intent(c, source, request["iid"]) == request, "issue withdrawn or changed")
     check(active(root, service) == data, "lease changed during verification")
-    window(c, data)
+    window(c, operation, rollback)
     return plan["id"]
 
 

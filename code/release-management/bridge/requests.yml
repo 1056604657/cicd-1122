@@ -15,6 +15,12 @@ validate:
           raise ValueError("empty")
       for file in files:
           data = json.loads(file.read_text())
-          if file.stem != data["id"] or data["request"]["scope"] != "application-only":
+          if file.stem != data["id"] or data["request"]["scope"] not in ("application-only", "application-rollback"):
               raise ValueError(file.name)
+          if data["request"]["scope"] == "application-rollback":
+              if (data["request"]["kind"] != "Rollback" or not data["request"]["ticket"]
+                      or not data["previous_release"] or not data["previous_plan"]
+                      or data["target"]["image"] != data["scan"]["source"]["image"]
+                      or data["target"]["snapshot"] == data["failed_target"]["snapshot"]):
+                  raise ValueError(file.name)
       PY
