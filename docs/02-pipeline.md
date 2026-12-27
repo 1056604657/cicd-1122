@@ -46,7 +46,7 @@ flowchart TD
     S --> T["STG 集群"]
     R --> U["PRD 集群"]
     D -.->|镜像拉取| T
-    D -.->|相同摘要| U
+    D -.->|获批生产摘要| U
 ```
 
 ### STG 部署
@@ -64,21 +64,35 @@ flowchart TD
 
 ### PRD 审批与同步
 
-1. `action=tick` 运行 `release` 作业。[Controller.propose](../code/release-management/bridge/controller.py) 获取已验证的 STG 记录，复核证据时效、生产基线及镜像一致性，写入候选快照并创建审批 MR。此时不切换生产目标。
+1. `action=tick` 运行 `release` 作业。[Controller.propose](../code/release-management/bridge/controller.py) 获取已验证的 STG 记录，复核证据时效、生产基线及镜像交付规则，写入候选快照并创建审批 MR。此时不切换生产目标。
 2. 后续 `tick` 在审批和时间条件满足后重新核对申请、审批记录、制品和基线，合并审批 MR，更新生产目标并发起同步。审批前后的核对要求见[生产发布操作规范](03-release.md)。
-3. [准入服务](../code/release-management/bridge/admission.py)校验受保护写入的执行身份、授权时间、申请、签名和资源内容。实际保护范围由[注册规则](https://github.com/1056604657/gitops/blob/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/tools/registration.py)决定。
+3. [准入服务](../code/release-management/bridge/admission.py)校验受保护写入的执行身份、授权时间、申请、签名和资源内容。实际保护范围由[注册规则](https://github.com/1056604657/gitops/blob/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/tools/registration.py)决定。
 4. 控制器完成运行观察并记录 `completed`。业务复测与关闭 Issue 由项目人员执行。`action=notify` 仅处理通知。
+
+## 镜像交付模式
+
+交付方式由运维在服务登记中确定。供应商提交同一份九字段申请，不能选择模式、上传生产包或填写生产摘要。
+
+| 模式 | STG 实际部署 | PRD 可部署的制品 |
+|---|---|---|
+| A　同一镜像，默认 | 通过复核的候选镜像 | 同一仓库、同一摘要。环境参数在部署时注入 |
+| B　受控双镜像，限历史项目 | 含已登记测试配置的候选镜像 | 平台从该镜像追加一层已登记的非敏感生产配置，须取得针对生产摘要的隔离测试结果 |
+
+1. 模式 B 在 `collect` 中执行[配置层生成与校验](../code/release-management/bridge/pair.py)。核对原始层和配置文件，保留原镜像各层及运行配置，追加配置层。记录文件路径、两份内容摘要、原始文件系统、运行配置及新增层的校验值。业务代码只构建一次。
+2. [制品复核](../code/release-management/bridge/supply.py)对生产包另做 Trivy 扫描并生成 SBOM。两包分别上传、回读摘要、签名和验签。STG 只部署测试包。两包中任一份校验失败均停止。
+3. 模式 B 的额外 `candidate` 任务检查原始候选。STG 技术验证完成后，普通 `release` 任务分别核验两个摘要，`isolated-production-test` 只核验生产摘要。该测试由获准的安全平台在隔离条件下执行，控制器读取与本次 STG 记录绑定的报告。接口和登记方法见[第 06 章](06-setup.md#历史项目双镜像接入)。
+4. 控制器将获准的生产摘要写入快照，PM 按[审批清单](03-release.md#pm-审批清单)确认差异。回滚使用上一生产快照中已批准的生产摘要，不重新生成配置层。见[回滚操作](07-operations.md#生产回滚操作)。
 
 ## GitOps 目标与运行验证
 
-[Kustomize 输入](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/projects/project-a/go-api)包含公共组件、服务基础配置与环境差异。控制器将渲染结果固定在 `snapshots/`，`target.yaml` 指定快照及提交。[ApplicationSet](https://github.com/1056604657/gitops/blob/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/tools/bootstrap.py)只跟踪登记路径。单独修改公共组件不切换已部署目标。
+[Kustomize 输入](https://github.com/1056604657/gitops/tree/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/projects/project-a/go-api)包含公共组件、服务基础配置与环境差异。控制器将渲染结果固定在 `snapshots/`，`target.yaml` 指定快照及提交。[ApplicationSet](https://github.com/1056604657/gitops/blob/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/tools/bootstrap.py)只跟踪登记路径。单独修改公共组件不切换已部署目标。
 
-[公共工作负载](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/components/workload)配置滚动更新，`maxSurge=1`、`maxUnavailable=0`。示例 STG 为一个副本，PRD 为两个副本。上线前须评估额外容量及新旧应用同时运行时的兼容性。
+[公共工作负载](https://github.com/1056604657/gitops/tree/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/components/workload)配置滚动更新，`maxSurge=1`、`maxUnavailable=0`。示例 STG 为一个副本，PRD 为两个副本。上线前须评估额外容量及新旧应用同时运行时的兼容性。
 
 | 核对对象 | 证据 |
 |---|---|
 | 业务提交 | `evidence.sha` 与 `/version` 返回值 |
-| 镜像内容 | `evidence.digest`、`tested.image`、`target.image` 及实际 Pod 镜像标识 |
+| 镜像内容 | STG 对照 `evidence.digest`，PRD 在模式 A 对照同一值、模式 B 对照 `evidence.production.digest`。分别核对计划中的镜像与实际 Pod |
 | 部署目标 | `target.revision` 对应 GitOps 提交，`target.snapshot` 标识清单内容。环境间副本和命名空间不同，快照可不同 |
 
-[Delivery.confirm 与 observe](https://github.com/1056604657/gitops/blob/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/tools/delivery.py)核对 Argo CD、Deployment、Pod 及 HTTPS 接口。部署验证要求 `/healthz` 和 `/version` 返回 HTTP 200，内容分别为 `ok` 和业务提交号。此项检查不覆盖业务功能。
+[Delivery.confirm 与 observe](https://github.com/1056604657/gitops/blob/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/tools/delivery.py)核对 Argo CD、Deployment、Pod 及 HTTPS 接口。部署验证要求 `/healthz` 和 `/version` 返回 HTTP 200，内容分别为 `ok` 和业务提交号。此项检查不覆盖业务功能。

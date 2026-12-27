@@ -21,8 +21,8 @@ check_baseline() {
   fi
   git -C "$repo" log -1 --format='%H'
 }
-check_baseline cicd-1122 a56bd523feba3d1f60f9bedde2cd5f5d8745140e
-check_baseline gitops ff762268ecc54518d535547c2545a308a2473441
+check_baseline cicd-1122 000acc01aba5558463290b2179ea1a68f7e2e8a8
+check_baseline gitops 86a60166dc1089a49eafd54dc3457df482bb79f3
 ```
 
 输出依次为 CI 和 GitOps 仓库提交号。Confluence 页面应登记两个提交号。若检查失败，先比较改动，再更新相应条款及验证记录。此命令只核对版本，无法证明文字含义正确。ZIP 不包含 Git 元数据，须在打包端完成校验。页面中的代码链接按下方基线版本复核。
@@ -31,19 +31,19 @@ check_baseline gitops ff762268ecc54518d535547c2545a308a2473441
 
 [下载 CI 与示例 ZIP](https://github.com/1056604657/cicd-1122/archive/refs/heads/main.zip)　·　[下载 GitOps ZIP](https://github.com/1056604657/gitops/archive/refs/heads/main.zip)
 
-ZIP 内容随主分支更新。复现 v0.12-lab 请核对[固定 CI 代码](https://github.com/1056604657/cicd-1122/tree/e7e8716d601d7e7debd96acc61a8712cf96f3e49/code)和[固定部署代码](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code)。通过获准渠道带入内网，保留隐藏文件和锁文件。真实配置、凭据与测试数据不得回传 GitHub。
+ZIP 内容随主分支更新。复现 v0.13-lab 请核对[固定 CI 代码](https://github.com/1056604657/cicd-1122/tree/9068e33ddf3e8b9763413e95149407ca35ff157b/code)和[固定部署代码](https://github.com/1056604657/gitops/tree/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code)。通过获准渠道带入内网，保留隐藏文件和锁文件。真实配置、凭据与测试数据不得回传 GitHub。
 
 | 用途 | 源码位置 |
 |---|---|
 | 应用示例 | [demo-projects](../code/demo-projects/) 中每个子目录是一个独立服务，保留隐藏文件 |
 | 统一质量检查与镜像打包 | [ci-templates](../code/ci-templates/) 的 common.yml 和对应的语言配置 |
 | 查看申请、审批、签名和准入 | [release-management/bridge](../code/release-management/bridge/)，实际复制时取完整 release-management |
-| 查看部署差异 | [GitOps 服务目录](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/projects/project-a) 下的 base、stg 和 prd |
+| 查看部署差异 | [GitOps 服务目录](https://github.com/1056604657/gitops/tree/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/projects/project-a) 下的 base、stg 和 prd |
 | 准备内网地址，检查镜像和脚本 | [intranet](../code/intranet/) 与 [tools/intranet.py](../code/tools/intranet.py) |
 
 ## 本地回归测试
 
-解压为同级目录 `cicd-1122` 和 `gitops`。在 Linux 准备 Git 2.30+、Python 3.12、Kustomize 5.7.1、OpenSSL 3 和已核验的离线 wheel。每组命令从两仓共同父目录开始，除非另有说明。
+解压为同级目录 `cicd-1122` 和 `gitops`。在 Linux 准备 Git 2.30+、Python 3.12、Kustomize 5.7.1、OpenSSL 3、crane 和已核验的离线 wheel。每组命令从两仓共同父目录开始，除非另有说明。
 
 ```bash
 python3 -m venv .lab
@@ -53,11 +53,21 @@ kustomize version
 sh cicd-1122/code/tools/check.sh gitops/code
 ```
 
-检查在本机回环地址临时监听，外部系统由测试程序模拟。查看每组测试的 `OK` 和最后一条命令的退出状态。v0.12-lab 的 92 项测试分为 61 项 CI 与发布规则、13 项部署检查、18 项跨仓流程。另有 10 组清单渲染和 STG 指针检查。
+检查在本机回环地址临时监听，外部系统由测试程序模拟。查看每组测试的 `OK` 和最后一条命令的退出状态。v0.13-lab 的 126 项测试分为 82 项 CI 与发布规则、17 项部署检查、27 项跨仓流程。另有 10 组清单渲染和 STG 指针检查。缺少 crane 时会跳过镜像摘要测试，检查输出中有无 `skipped`。
 
 - 看到 `simulated healthy`，说明计划发布演练走完。
 - 看到 `simulated recovery`，说明故障演练按模拟预案恢复。输出的 Git 记录可用于解释快照和目标如何变化。
 - 看到 `FAILED`、`ERROR` 或非零退出码，先停下检查首条报错。缺 wheel、命令不在 PATH、不能监听回环端口都需要处理。
+
+## 单独验证两次发布与回滚
+
+在上面的虚拟环境中运行以下命令，单独执行已计入全量回归的 9 项测试。
+
+```bash
+python3 cicd-1122/code/tests/bridge_flow.py gitops/code DeploymentCycles PairedCycle -v
+```
+
+[跨仓测试](../code/tests/bridge_flow.py)使用临时 Git 仓库和 SQLite，模拟 GitLab、Argo CD、集群与安全服务。检查两种镜像模式连续发版后能否恢复前一版，以及首次上线、缺审批、停发、超时和证据异常时的处理。现场演练步骤见[第 07 章](07-operations.md#生产回滚操作)。
 
 ## 单独执行恢复模拟
 

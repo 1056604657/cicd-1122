@@ -9,6 +9,7 @@
 | [内网软件源](#内网软件源) | 禁用公网后，从空缓存构建并运行示例 |
 | [GitLab 项目与权限](#gitlab-项目与权限) | 供应商可以合并测试代码，不能改部门模板或批准生产 |
 | [执行身份与服务登记](#执行身份与服务登记) | 审批、写镜像、签名、部署各自使用受限身份 |
+| [历史项目双镜像接入](#历史项目双镜像接入) | 仅模式 B 需要。验证配置差异及生产包隔离测试 |
 | [接入集群](#接入集群) | 测试和模拟生产各自只跟踪本服务的部署目标 |
 | [模拟生产准入](#模拟生产准入) | 集群拒绝未经授权的写入，能查到拒绝记录 |
 
@@ -43,7 +44,7 @@ python3 tools/intranet.py --site ../../private-lab/site.json --out ../../private
 
 ```bash
 cd private-lab/deploy/demo-projects/go-api
-export CI_COMMIT_SHA=e7e8716d601d7e7debd96acc61a8712cf96f3e49
+export CI_COMMIT_SHA=9068e33ddf3e8b9763413e95149407ca35ff157b
 sh verify.sh
 sh ../../../../cicd-1122/code/tests/container.sh
 ```
@@ -70,7 +71,7 @@ GitHub 上的两个仓库用于分发代码和手册。内网按权限分成五�
 4. PM 在对应审批项目、供应商在业务项目都须为有效的 Developer 或更高角色。分别用供应商、PM、机器人账号测试权限。PM 只需批准，合并由机器人完成。检查保护规则叠加后的实际权限，特别是继承自上级组的授权。
 5. 测试审批项目只运行普通 MR 流水线，提交号与 MR 源提交相同。多个服务共用同一审批项目时，试点先按顺序处理。等待审批期间 `requests/main` 如果被其他申请推进，原申请将因基线变化而暂停，需要核对后重新申请。
 
-**版本与标签约定**　文档版本 `v0.12-lab`、模板项目的 Git 标签 `lab-v0.12` 和业务 Issue 标签 `release` 各有用途。业务项目的外部 CI 配置路径须与登记文件中 `ci_config_path` 完全一致。
+**版本与标签约定**　文档版本 `v0.13-lab`、模板项目的 Git 标签 `lab-v0.12` 和业务 Issue 标签 `release` 各有用途。本次未修改公共语言模板，沿用其受保护标签。升级控制端时同时更新 `control.yml`、审批项目的 `requests.yml`、准入服务和对应版本的 GitOps 工具。业务项目的外部 CI 配置路径须与登记文件中 `ci_config_path` 完全一致。
 
 ## 执行身份与服务登记
 
@@ -81,12 +82,16 @@ GitHub 上的两个仓库用于分发代码和手册。内网按权限分成五�
 | `lab-build` | 临时环境执行供应商构建和扫描，使用非特权 BuildKit，禁止挂载宿主 Docker 接口 |
 | `lab-analysis` | 仅分析作业使用 SONAR_HOST_URL 和项目级短期 SONAR_TOKEN。两类业务 Runner 都不能访问生产 |
 | `lab-regression` | 在 requests 检查申请格式，无部署权限 |
-| `pilot-quarantine` | 用 SOURCE_READ 和 SONAR_READ 读取作业、受限制品及质量记录，用 Trivy、crane 独立复核 |
+| `pilot-quarantine` | 用 SOURCE_READ 和 SONAR_READ 读取作业、受限制品及质量记录，用 Trivy、crane 独立复核。`rollback-scan` 只需只读拉取本服务的 CCR 镜像并访问内网漏洞库，不分发源码、审批、签名或部署凭据 |
 | `pilot-upload` | 校验交接记录，用 crane 上传并回读候选区，无签名权 |
 | `pilot-sign` | 比较复扫和上传记录，使用 Notation 签名服务，另用 crane 读取摘要，只给对应仓库签名写权 |
 | `pilot-controller` | 单台 Linux 主机运行控制任务。用 SOURCE_READ 和 SONAR_READ 读取源码与质量结果，用 REQUESTS_BOT 处理申请，另配受限 Git、Argo CD、kubectl 身份，无签名私钥 |
 
-每个服务单独绑定控制项目（control_id）、受保护执行身份和私有状态目录，禁止混用 Runner 注册。项目内可共用审批库，全部项目共用一个 GitOps 仓库。升级旧版本时先停调度、清查在途单，保留旧库供审计，在空目录重新验证 STG。
+**控制项目回滚权限**　只允许部门运维在受保护的 `main` 手动运行回滚。发起人须为控制项目有效 Maintainer 或更高角色，且不在供应商、机器人名单内。平台检查流水线来源、操作者和提交号与当前主干是否一致。
+
+给 `pilot-controller` 的 `rollback-source`、`rollback-request` 和 `rollback` 作业配置 `SOURCE_READ`、`REQUESTS_BOT` 和控制项目只读令牌 `CONTROL_READ`。后者须能读取 `/pipelines/:id`、`/repository/branches/main` 和 `/members/all/:uid`。按作业分配所需的 GitOps、集群、验签及报告读取权限。写生产目标和同步仅在回滚执行时授权。回滚申请与执行不建定时任务。
+
+每个服务单独绑定控制项目（control_id）、受保护执行身份和私有状态目录，禁止混用 Runner 注册。项目内可共用审批库，全部项目共用一个 GitOps 仓库。升级旧版本时先停调度、清查在途单，保留旧库供审计，在空目录重新验证 STG。新库没有旧版发布证据，首个生产版本无法通过本流程回滚，须先准备独立撤场方案。
 
 按[配置样例](../code/release-management/bridge/config.example.json)准备只读 `/etc/delivery/service.json`。填实际地址、服务、项目数字 ID、机器人 ID、Runner ID、供应商和 PM 名单，各控制 Runner 使用同一配置，初始保持 `enabled=false`。确保 GitLab 制品下载无需跳转。控制机安装 Python、PyYAML、Git、Kustomize、kubectl、argocd、crane 和 Notation。用执行账号建立本地状态目录 `/var/lib/delivery`，权限 0700。
 
@@ -129,6 +134,40 @@ notation verify "$IMAGE_BY_DIGEST"
 
 额外任务的 `candidate` 结果必须在镜像上传前就绪。安全平台须能从授权的内网制品渠道获取待检包。若工具只支持从正式 CCR 拉取，须调整制品接入方式并验证后再启用。上线前用缺报告、错版本、过期和接口不可达四种情况验证阻断。
 
+## 历史项目双镜像接入
+
+**适用条件**　服务在运行时读取镜像内的普通数据文件，STG 与 PRD 只需文件内容不同。默认五个示例均走模式 A，`service.json` 无 `legacy` 字段。模式 B 由运维登记，不能由业务流水线或申请人启用。
+
+### 手工登记
+
+1. 运维与供应商逐个确认文件含义、实际读取位置及差异。禁止使用口令、令牌、证书私钥、脚本或可执行配置。原 STG 层仍可从生产镜像读取。程序校验内容摘要与文件属性，文件是否包含敏感信息、是否改变业务行为须人工审查。
+2. 在隔离区对批准的两份文件执行 `sha256sum`，按原始字节登记，含换行。将 [legacy.example.json](../code/release-management/bridge/legacy.example.json) 的整个对象作为 `service.json` 顶层 `legacy` 的值，替换 `files` 内的 `path`、`stg_sha256`、`prd_sha256`。每个路径的两份摘要必须不同。
+3. 业务构建只提供带 STG 文件的镜像。在 `pilot-quarantine` 的 `collect` 任务中，将私有生产配置目录只读挂载到 `/etc/delivery/legacy`。例如镜像中 `/app/config.json` 对应 `/etc/delivery/legacy/app/config.json`。不得挂载到供应商的构建环境。控制端和准入端使用同一份登记，无须挂载配置原文。
+4. 按[安全服务接入](#接入安全供应商或内部检查)启用 `security.mode=integrated`。保留部门要求的任务，在 `security.tasks` 中增加 `{"name":"isolated-production-test","phase":"release","provider":"internal","max_age_seconds":86400}`，按合同替换提供方标识和有效期。未接入隔离测试无法启用模式 B。
+5. 更新 `policy_revision` 并按本章准入步骤验证全量登记。在 GitLab 预留两份镜像及报告的制品空间。CCR 对 `candidate-<流水线编号>` 和 `candidate-<流水线编号>-prd` 都禁止覆盖，按摘要保留历史包及签名。再次运行 `stage`，核对两份摘要、扫描、SBOM、签名、STG 快照及报告。更换登记后不得复用旧证据。
+
+[配置层校验](../code/release-management/bridge/pair.py)接受 1 至 16 个路径，每个最多 100 个字符。文件须在 `/app`、`/opt`、`/srv`、`/workspace`、`/config`、`/etc/app`、`/usr/src/app` 或 `/usr/share/nginx/html` 下，扩展名为 `json`、`yaml`、`yml`、`ini`、`properties` 或 `toml`。每份为非空 UTF-8 文本，最大 1 MiB。原配置在 STG 镜像各层中只能出现一次，须为容器用户 `10001:10001` 可读的不可执行常规文件。不接受链接、路径遮蔽或删除后重建。
+
+### 生产包隔离测试
+
+由部门或受托安全平台在 STG 技术验证后，按**生产摘要**拉取镜像，在无真实生产凭据、无真实数据、无法连接生产端点的隔离环境中验证启动、配置读取和业务路径。保留原始报告。控制器负责查验结果，仓库不提供测试环境、网关或厂商执行程序。
+
+网关按 `GET {gateway}/v1/results/{source_id}/{pipeline}/{phase}/{task}/{digest_hex}` 返回 `security/v1`，最后一段不含 `sha256:` 前缀。生产包的 `subject.digest` 为生产摘要，`subject.stg_digest` 为测试摘要，并绑定同一次 STG 的 `stg_snapshot`、`stg_revision`、`stg_cluster` 以及项目、服务、业务提交、流水线、策略版本。完整字段见 [security.py](../code/release-management/bridge/security.py)。报告须在 STG 验证完成后生成并覆盖申请时段。验证缺报告、摘要不符、报告过期或审批后报告变化均不能发布。
+
+### 可选的 Go 示例
+
+标准 go-api 从环境变量读取参数。可从已审核的内网副本生成独立的文件配置示例和对应模板。输出目录必须不存在。
+
+```bash
+python3 cicd-1122/code/tools/legacy_demo.py --source private-lab/deploy --out private-lab/legacy-demo
+printf '%s\n' '{"environment":"stg"}' | sha256sum
+printf '%s\n' '{"environment":"prd"}' | sha256sum
+```
+
+[生成工具](../code/tools/legacy_demo.py)调整 `demo-projects/go-api` 和 `ci-templates` 的校验值。示例构建将第一行 JSON 及一个 LF 写入 `/app/config.json`。运维按上方挂载规则准备第二行 JSON 及一个 LF。核对两份摘要与示例登记一致。生成工具不写入生产配置。
+
+在独立的隔离试点中使用生成的业务副本，将生成的模板放到 `delivery-lab/platform/ci-templates-legacy` 并保护标签。将业务项目外部 CI 路径和登记中的 `ci_config_path` 同时设为 `go-api.yml@delivery-lab/platform/ci-templates-legacy:lab-v0.12`。不得覆盖原有模板标签或共用现有服务的状态目录。
+
 ## 接入集群
 
 按运维登记的 project、service、clusters 和 namespaces 确定部署范围，每个服务在两个环境各用独立命名空间。以下按仓库中已存在的 go-api 生成管理配置，保留原有服务目录。输出目录须在仓库外且尚不存在。为 `--bootstrap-out` 指定不含 `..` 和符号链接的绝对路径，否则可能出现 `unsafe output path`。
@@ -142,12 +181,12 @@ python3 tools/init.py --bootstrap-only --config /etc/delivery/service.json --boo
 
 **增加新服务**　使用新登记文件和新的输出目录，去掉 `--bootstrap-only`。前端加 `--web`。工具会创建代码目录，提交前审查差异并渲染两个环境。
 
-**手动接入**　建目录时按[示例](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/projects/project-a)复制 base 和 overlay，修改名称、命名空间、资源、端口、探针与配置，不复制 target.yaml 或 snapshots。只将服务输入加入内部 GitOps 仓库。手工配置 Argo CD 时，参照下方示例逐项替换仓库、项目、服务、集群、命名空间和身份。核对后再应用。
+**手动接入**　建目录时按[示例](https://github.com/1056604657/gitops/tree/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/projects/project-a)复制 base 和 overlay，修改名称、命名空间、资源、端口、探针与配置，不复制 target.yaml 或 snapshots。只将服务输入加入内部 GitOps 仓库。手工配置 Argo CD 时，参照下方示例逐项替换仓库、项目、服务、集群、命名空间和身份。核对后再应用。
 
 ### 将 Argo CD 限定到指定目标
 
 1. 将审核过的 `gitops/code/tools` 和内网版 `release-management` 只读放到控制机 `/opt/delivery/` 下。测试和模拟生产各用一套 Argo CD，分别登记 `cluster-a-stg`、`cluster-a-prd` 和命名空间 `project-a-stg`、`project-a-prd`。节点只读项目 CCR。不打通项目间业务网络。是否集中到运维 PLF，等验证跨账号权限和故障影响后再定。
-2. 赋予 Argo CD 仓库只读权。检查生成目录中两套 project.yaml 和 applications.yaml 的仓库、目标及路径。静态 [bootstrap 示例](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/bootstrap/cloud-a)只匹配 go-api。先导入项目，再导入应用生成规则，禁止递归应用整个目录。
+2. 赋予 Argo CD 仓库只读权。检查生成目录中两套 project.yaml 和 applications.yaml 的仓库、目标及路径。静态 [bootstrap 示例](https://github.com/1056604657/gitops/tree/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/bootstrap/cloud-a)只匹配 go-api。先导入项目，再导入应用生成规则，禁止递归应用整个目录。
 3. STG 自动同步并自愈。PRD 关闭自动同步、清理和自愈。只允许执行身份对指定应用 get 和 sync，禁止修改定义、覆盖目标或自行回退。分目录不能隔离 Git 写权限，保护共享主干并审计每次写入范围。旧的不可变 ConfigMap 保留供恢复，确认没有引用后按变更流程清理。
 4. 在配置中填写 `management`（只读各自的 Application）、`contexts`（只读业务资源）和 `argo_server`（对应模拟生产实例）。为两个环境配置 `smoke` 内网 HTTPS 地址，禁止跳转。`/healthz` 应返回 ok，`/version` 应返回本次完整业务提交号。
 
@@ -159,7 +198,7 @@ python3 tools/init.py --bootstrap-only --config /etc/delivery/service.json --boo
 
 **未提供独立空白集群时，仅允许离线演练。** 以下由集群管理员操作，调度保持关闭。确认 Kubernetes 1.30+ 支持 matchConditions，云控制面可访问内网准入网关。
 
-1. 以下以 go-api 为例。模拟 PRD 业务集群预建 project-a-prd、argocd 和 delivery-system，业务命名空间启用 restricted。生成的 [RBAC](https://github.com/1056604657/gitops/blob/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/bootstrap/cloud-a/admission/rbac.yaml) 提供同步身份 project-a-prd-sync 和只读身份 project-a-prd-read。确认试点身份不再继承管理员权限。其他服务使用各自生成的身份。
+1. 以下以 go-api 为例。模拟 PRD 业务集群预建 project-a-prd、argocd 和 delivery-system，业务命名空间启用 restricted。生成的 [RBAC](https://github.com/1056604657/gitops/blob/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/bootstrap/cloud-a/admission/rbac.yaml) 提供同步身份 project-a-prd-sync 和只读身份 project-a-prd-read。确认试点身份不再继承管理员权限。其他服务使用各自生成的身份。
 2. 由内部 CA 签发域名匹配的证书。只允许 API Server 访问准入网关，后端也验签，禁止公网、明文和缓存批准结果。填入 `admission_url`（路径 /validate）、`sha256sum /etc/delivery/admission-ca.pem` 计算的完整 PEM 文件摘要和 `argo_prd_user`。
 3. 调度保持关闭。复核配置、更新 `policy_revision` 后，仅在隔离测试副本设 `enabled=true`。在发布模块目录对全量登记执行 `python3 bridge/settings.py /private/services/*.json`，排除身份、镜像仓库或集群范围冲突。分发各自配置到对应授权进程。变更规则后重测 STG 并重新申请。在两仓的共同父目录打开受控终端，生成注册文件。
 

@@ -17,13 +17,13 @@
 
 ## STG 验收与申请条件
 
-1. 供应商确认 `main` 流水线成功。运维提供 `go-api-ci-912` 的 `tested` 记录、受测提交号、完整镜像摘要及快照。
+1. 供应商确认 `main` 流水线成功。运维提供 `go-api-ci-912` 的 `tested` 记录、受测提交号、完整镜像摘要及快照。模式 B 另附生产摘要、配置差异和生产包隔离测试记录。
 2. 供应商按本次实际变更执行功能与回归测试，保存测试时间、执行人、结果、遗留问题和脱敏证据。测试期间若 STG 再次部署，须确认每项证据所属版本。
 3. PM 确认验收记录与申请版本一致。控制器关联已保存的 STG 记录，不验证业务用例是否执行，也不要求申请时 STG 仍在运行该版本。
 
 ### 示例服务的验收范围
 
-[go-api 路由](../code/demo-projects/go-api/main.go)及[环境配置](https://github.com/1056604657/gitops/tree/543bb56fab41a4eea929208ee9ff9a913148ab5c/code/projects/project-a/go-api)定义以下接口。实际项目应另列受影响的业务路径和验收标准。
+[go-api 路由](../code/demo-projects/go-api/main.go)及[环境配置](https://github.com/1056604657/gitops/tree/2df6f0fd9b25c00dcacacff360d0ce1576af9fbf/code/projects/project-a/go-api)定义以下接口。实际项目应另列受影响的业务路径和验收标准。
 
 | 接口 | 预期结果 | 检查方 |
 |---|---|---|
@@ -78,12 +78,17 @@
 - [ ] **申请主体**　`request.iid` 和 `request.author` 对应业务原单及授权申请人。服务和发布类型正确。
 - [ ] **测试证据**　`request.pipeline` 与 `evidence.pipeline` 一致。QA-42 的提交号、测试范围和结果符合本次变更。
 - [ ] **安全与质量**　运维提供必检结果和有效期。`evidence.analysis` 为质量分析标识，`evidence.evidence` 记录报告摘要。`evidence.security` 与顶层 `security` 分别对应候选、发布阶段的附加任务。仅启用内置检查时两者可为空。
-- [ ] **镜像一致性**　`tested.image` 和 `target.image` 完整地址相同，摘要与 `evidence.digest` 一致。提交号或标签相同不足以证明镜像一致。
+- [ ] **交付方式**　按下表核对 `mode`、两套环境的完整镜像地址和证据。仅提交号或标签相同不能放行。
 - [ ] **目标及差异**　核对 `target.service`、`target.path` 和 `rendered` 中的命名空间、镜像、副本及配置。审批 MR 新增完整计划，运维另行提供与现网的差异。
 - [ ] **恢复条件**　对照 `baseline` 和 CHG-27 核实当前版本、恢复目标、触发条件、执行人及数据兼容性。首次部署基线可能为 `null`，须明确撤场方案。
 - [ ] **时段和值守**　核对 UTC 与当地时间、值守人、复测人、停发条件及通知范围。
 
-[审批项目流水线](../code/release-management/bridge/requests.yml)仅验证申请文件存在、JSON 可解析、文件名与 ID 一致及应用范围。完整授权和版本校验由[审批模块](../code/release-management/bridge/approval.py)与[控制器](../code/release-management/bridge/controller.py)执行。
+| `mode` | PM 核对内容 |
+|---|---|
+| `A` | `tested.image` 与 `target.image` 完整地址相同，摘要均为 `evidence.digest` |
+| `B` | 确认服务已登记。`tested.image` 摘要、`evidence.digest` 和 `evidence.production.stg_digest` 一致。`target.image` 使用同一仓库及 `evidence.production.digest`。核对两份证据的提交号和流水线编号一致，`evidence.production.comparison.files` 只包含批准的配置路径和两端校验值。核实两包扫描、签名、`security.stg` 与 `security.prd` 中的必检任务，特别是 `security.prd.isolated-production-test` 对应的生产包测试报告 |
+
+[审批项目流水线](../code/release-management/bridge/requests.yml)检查申请文件、JSON、文件名与 ID，以及 `application-only` 或 `application-rollback` 范围。回滚单还检查事故编号、前序计划、复扫对象和快照差异，审批步骤见[第 04 章](04-exceptions.md#生产回滚审批)。完整授权和版本校验由[审批模块](../code/release-management/bridge/approval.py)与[控制器](../code/release-management/bridge/controller.py)执行。
 
 ## 审批决定
 
